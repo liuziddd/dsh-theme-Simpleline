@@ -285,19 +285,62 @@
       if (node) node.textContent = text
     }
 
+    /* 金额与「还能撑几天」：余额来自 /balance（字符串），费用来自 /usage 的
+       cost 块（dsh-cost-meter 的账本聚合）。两个来源各自可能先到，谁到都重算一次
+       可撑天数，不做缓存。 */
+    let balanceMoney = null
+    let balanceCost = null
+    const balanceCny = (value) => {
+      if (!Number.isFinite(value)) return '—'
+      if (value > 0 && value < 0.01) return '<¥0.01'
+      return '¥' + value.toFixed(2)
+    }
+    const balanceDaysText = () => {
+      if (balanceMoney === null || balanceCost === null) return '—'
+      if (balanceCost.recent === null || !(balanceCost.recentDays > 0)) return '—'
+      const days = balanceCost.recent / balanceCost.recentDays
+      if (!(days > 0) || !(balanceMoney > 0)) return '—'
+      const left = balanceMoney / days
+      if (!Number.isFinite(left)) return '—'
+      return (left >= 10 ? String(Math.floor(left)) : left.toFixed(1)) + '天'
+    }
+    const balancePaintMoneyDerived = () => {
+      balanceSetText('data-endfield-balance-month-value',
+        balanceCost === null || balanceCost.month === null ? '—' : balanceCny(balanceCost.month))
+      balanceSetText('data-endfield-balance-days-value', balanceDaysText())
+    }
+
     const balancePaint = (data) => {
       if (balanceEl === null || typeof document === 'undefined') return
       balanceSetText('data-endfield-balance-int', data.int)
       balanceSetText('data-endfield-balance-frac', data.frac === '' ? '' : '.' + data.frac)
       balanceSetText('data-endfield-balance-currency', data.currency === 'USD' ? '$' : '¥')
+      const money = Number.parseFloat(String(data.int) + (data.frac === '' ? '' : '.' + data.frac))
+      balanceMoney = Number.isFinite(money) ? money : null
+      balancePaintMoneyDerived()
     }
 
-    /* Today's usage read: one compact token count. A plain text write — the
-       cell's own label is static markup, so the number is the only changing node. */
+    /* Today's usage read: one compact token count plus the money that count
+       actually cost. The cost block is absent when dsh-cost-meter is not
+       installed — the money cells then read `—` instead of inventing a number. */
     const balancePaintUsage = (payload) => {
       if (balanceEl === null) return
       const total = payload && Number(payload.total)
       balanceSetText('data-endfield-balance-usage-value', balanceCompactTokens(total))
+      const cost = payload && payload.cost
+      /* `null` inside the payload means "the meter recorded no billable call",
+         which is not the same as ¥0.00: keep it as null and let the cell read a
+         dash, so a token count never sits beside an invented zero cost. */
+      const numberOrNull = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null)
+      balanceCost = cost && numberOrNull(cost.today) !== null ? {
+        today: numberOrNull(cost.today),
+        month: numberOrNull(cost.month),
+        recent: numberOrNull(cost.recent),
+        recentDays: Number(cost.recentDays) || 0,
+      } : null
+      balanceSetText('data-endfield-balance-cost-today',
+        balanceCost === null ? '' : balanceCny(balanceCost.today))
+      balancePaintMoneyDerived()
     }
 
     /* 峰/谷一格同时写三样：当前状态（峰时/谷时）、切换后的状态（转谷/转峰）、
@@ -413,6 +456,21 @@
         '<span data-endfield-balance-tag>今日</span>' +
         '<span data-endfield-balance-value>' +
         '<span data-endfield-balance-usage-value>--</span>' +
+        '<span data-endfield-balance-cost-today></span>' +
+        '</span>' +
+        '</span>' +
+        '<span data-endfield-balance-rule></span>' +
+        '<span data-endfield-balance-cell data-endfield-balance-month>' +
+        '<span data-endfield-balance-tag>本月</span>' +
+        '<span data-endfield-balance-value>' +
+        '<span data-endfield-balance-month-value>—</span>' +
+        '</span>' +
+        '</span>' +
+        '<span data-endfield-balance-rule></span>' +
+        '<span data-endfield-balance-cell data-endfield-balance-days>' +
+        '<span data-endfield-balance-tag>可撑</span>' +
+        '<span data-endfield-balance-value>' +
+        '<span data-endfield-balance-days-value>—</span>' +
         '</span>' +
         '</span>' +
         '<span data-endfield-balance-rule></span>' +

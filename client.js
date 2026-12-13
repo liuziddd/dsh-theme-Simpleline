@@ -3571,19 +3571,62 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
       if (node) node.textContent = text
     }
 
+    /* 金额与「还能撑几天」：余额来自 /balance（字符串），费用来自 /usage 的
+       cost 块（dsh-cost-meter 的账本聚合）。两个来源各自可能先到，谁到都重算一次
+       可撑天数，不做缓存。 */
+    let balanceMoney = null
+    let balanceCost = null
+    const balanceCny = (value) => {
+      if (!Number.isFinite(value)) return '—'
+      if (value > 0 && value < 0.01) return '<¥0.01'
+      return '¥' + value.toFixed(2)
+    }
+    const balanceDaysText = () => {
+      if (balanceMoney === null || balanceCost === null) return '—'
+      if (balanceCost.recent === null || !(balanceCost.recentDays > 0)) return '—'
+      const days = balanceCost.recent / balanceCost.recentDays
+      if (!(days > 0) || !(balanceMoney > 0)) return '—'
+      const left = balanceMoney / days
+      if (!Number.isFinite(left)) return '—'
+      return (left >= 10 ? String(Math.floor(left)) : left.toFixed(1)) + '天'
+    }
+    const balancePaintMoneyDerived = () => {
+      balanceSetText('data-endfield-balance-month-value',
+        balanceCost === null || balanceCost.month === null ? '—' : balanceCny(balanceCost.month))
+      balanceSetText('data-endfield-balance-days-value', balanceDaysText())
+    }
+
     const balancePaint = (data) => {
       if (balanceEl === null || typeof document === 'undefined') return
       balanceSetText('data-endfield-balance-int', data.int)
       balanceSetText('data-endfield-balance-frac', data.frac === '' ? '' : '.' + data.frac)
       balanceSetText('data-endfield-balance-currency', data.currency === 'USD' ? '$' : '¥')
+      const money = Number.parseFloat(String(data.int) + (data.frac === '' ? '' : '.' + data.frac))
+      balanceMoney = Number.isFinite(money) ? money : null
+      balancePaintMoneyDerived()
     }
 
-    /* Today's usage read: one compact token count. A plain text write — the
-       cell's own label is static markup, so the number is the only changing node. */
+    /* Today's usage read: one compact token count plus the money that count
+       actually cost. The cost block is absent when dsh-cost-meter is not
+       installed — the money cells then read `—` instead of inventing a number. */
     const balancePaintUsage = (payload) => {
       if (balanceEl === null) return
       const total = payload && Number(payload.total)
       balanceSetText('data-endfield-balance-usage-value', balanceCompactTokens(total))
+      const cost = payload && payload.cost
+      /* `null` inside the payload means "the meter recorded no billable call",
+         which is not the same as ¥0.00: keep it as null and let the cell read a
+         dash, so a token count never sits beside an invented zero cost. */
+      const numberOrNull = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null)
+      balanceCost = cost && numberOrNull(cost.today) !== null ? {
+        today: numberOrNull(cost.today),
+        month: numberOrNull(cost.month),
+        recent: numberOrNull(cost.recent),
+        recentDays: Number(cost.recentDays) || 0,
+      } : null
+      balanceSetText('data-endfield-balance-cost-today',
+        balanceCost === null ? '' : balanceCny(balanceCost.today))
+      balancePaintMoneyDerived()
     }
 
     /* 峰/谷一格同时写三样：当前状态（峰时/谷时）、切换后的状态（转谷/转峰）、
@@ -3699,6 +3742,21 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
         '<span data-endfield-balance-tag>今日</span>' +
         '<span data-endfield-balance-value>' +
         '<span data-endfield-balance-usage-value>--</span>' +
+        '<span data-endfield-balance-cost-today></span>' +
+        '</span>' +
+        '</span>' +
+        '<span data-endfield-balance-rule></span>' +
+        '<span data-endfield-balance-cell data-endfield-balance-month>' +
+        '<span data-endfield-balance-tag>本月</span>' +
+        '<span data-endfield-balance-value>' +
+        '<span data-endfield-balance-month-value>—</span>' +
+        '</span>' +
+        '</span>' +
+        '<span data-endfield-balance-rule></span>' +
+        '<span data-endfield-balance-cell data-endfield-balance-days>' +
+        '<span data-endfield-balance-tag>可撑</span>' +
+        '<span data-endfield-balance-value>' +
+        '<span data-endfield-balance-days-value>—</span>' +
         '</span>' +
         '</span>' +
         '<span data-endfield-balance-rule></span>' +
@@ -5981,12 +6039,22 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
       /* Tabular figures on the element itself — never a global font/font-family
          declaration (see docs/engineering-notes.md: the :root font incident). */
       [data-endfield-balance] [data-endfield-balance-usage-value],
+      [data-endfield-balance] [data-endfield-balance-month-value],
+      [data-endfield-balance] [data-endfield-balance-days-value],
       [data-endfield-balance] [data-endfield-balance-int] {
         font-size: 14px;
         font-weight: 700;
         color: #f1f1ec;
         font-variant-numeric: tabular-nums;
         font-feature-settings: 'tnum' 1, 'ss01' 1;
+      }
+      /* 今日用量后面跟的钱：同一格里的小字副读数，和 ¥ 记号同档灰，不跟 14px 抢。 */
+      [data-endfield-balance] [data-endfield-balance-cost-today] {
+        margin-left: 7px;
+        font-size: 10px;
+        font-weight: 600;
+        color: #a2a1a2;
+        font-variant-numeric: tabular-nums;
       }
       [data-endfield-balance] [data-endfield-balance-frac] {
         font-size: 10px;
@@ -6265,8 +6333,8 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
       balanceRow: '余额胶囊',
       balanceOn: '开启显示',
       balanceOff: '关闭显示',
-    balanceHintOn: '页面顶部以三格并列显示余额、今日用量与峰谷时段（含距下次切换的倒计时），余额与用量每 60 秒静默刷新，倒计时按秒走',
-    balanceHintOff: '默认关闭；开启后只向本机宿主读取余额与本地用量，不发起外部请求',
+    balanceHintOn: '页面顶部以五格并列显示余额、今日用量与费用、本月、近七日折算可撑天数、峰谷时段（含距下次切换的倒计时），数字每 60 秒静默刷新，倒计时按秒走；费用与可撑天数取自本机 dsh-cost-meter 的账本，未装该插件时显示破折号',
+    balanceHintOff: '默认关闭；开启后只向本机宿主读取余额与本地账本，不发起外部请求',
     }
     const LOCALE_EN = {
       nav: 'Endfield Theme',
@@ -6345,8 +6413,8 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
       balanceRow: 'Balance capsule',
       balanceOn: 'Show',
       balanceOff: 'Hide',
-    balanceHintOn: 'Shows the wallet balance, today\'s usage and the peak/off-peak window as three parallel cells at the top of the page, with a live countdown to the next switch; the two reads refresh silently every 60 seconds',
-    balanceHintOff: 'Off by default; when on it reads the balance and local usage from the host routes only, never from the network directly',
+    balanceHintOn: 'Shows five parallel cells at the top of the page: balance, today\'s tokens and cost, this month, the number of days the balance lasts at the last seven days\' rate, and the peak/off-peak window with a live countdown to the next switch. Numbers refresh silently every 60 seconds, the countdown ticks every second. Cost and runway come from the local dsh-cost-meter ledger and show a dash when that plugin is absent',
+    balanceHintOff: 'Off by default; when on it reads the balance and the local ledger from the host routes only, never from the network directly',
     }
 
     /* The locale service is optional, exactly like `theme` and `sessions`: the

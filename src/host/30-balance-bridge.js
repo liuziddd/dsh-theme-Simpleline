@@ -159,6 +159,57 @@ function localDayStart(now = Date.now()) {
   return d.getTime()
 }
 
+/** `YYYY-MM-DD` in the host's local zone. */
+function localDayKey(ms) {
+  const d = new Date(ms)
+  const pad = (n) => (n < 10 ? '0' + n : String(n))
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+}
+
+/* ---------------------------------------------------------------------------
+ * 费用 — 没有自己算，直接问 dsh-cost-meter
+ *
+ * 钱不能拍脑袋算：token 的三段（缓存命中 / 未命中 / 输出）单价各不相同，按模型
+ * 和峰谷时段还有倍率，官方价表也在变。dsh-cost-meter 已经把「llm/stream 的 usage
+ * 按官方价表记账」这件事做完了，并把结果沉淀成账本 + 统计接口。主题这边只读它的
+ * 聚合结果（`getBillingStatistics`），不复制任何价格表；那个插件不在，就返回
+ * null，页面把费用那几格显示成 `—`，而不是编一个数。
+ * ------------------------------------------------------------------------ */
+const COST_RECENT_DAYS = 7
+
+async function fetchCostSummary(ctx, now) {
+  const meter = serviceOf(ctx, 'costMeter')
+  if (!meter || typeof meter.getBillingStatistics !== 'function') return null
+  const today = localDayKey(now)
+  const monthFirst = today.slice(0, 8) + '01'
+  const recentFrom = localDayKey(now - (COST_RECENT_DAYS - 1) * 86400000)
+  const read = (from, to) => meter.getBillingStatistics({ from, to, basis: 'total', displayCurrency: 'CNY' })
+  const [day, month, recent] = await Promise.all([
+    read(today, today),
+    read(monthFirst, today),
+    read(recentFrom, today),
+  ])
+  const amount = (stats, key) => {
+    const totals = stats && stats.totals
+    const value = Number(totals ? totals[key] : 0)
+    return Number.isFinite(value) ? value : 0
+  }
+  /* A day with no recorded call has no cost to report — `0` there would read as
+     "spent nothing" next to a token count that says otherwise, so those metrics
+     go back as null and the page shows a dash instead of a fake zero. */
+  const money = (stats) => (amount(stats, 'calls') > 0 ? amount(stats, 'cost') : null)
+  return {
+    currency: 'CNY',
+    today: money(day),
+    month: money(month),
+    recent: money(recent),
+    recentDays: COST_RECENT_DAYS,
+    calls: amount(day, 'calls'),
+    hits: amount(day, 'cacheRead'),
+    misses: amount(day, 'input') - amount(day, 'cacheRead'),
+  }
+}
+
 /** Fold one `assistant/message` usage record into a token bucket. */
 function usageAdd(bucket, usage) {
   if (!usage) return
@@ -245,6 +296,7 @@ async function fetchTodayUsage(ctx) {
     output: bucket.output,
     total: bucket.total,
     calls: bucket.calls,
+    cost: await fetchCostSummary(ctx, Date.now()).catch(() => null),
     at: Date.now(),
   }
 }

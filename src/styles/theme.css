@@ -2077,12 +2077,22 @@
       /* Tabular figures on the element itself — never a global font/font-family
          declaration (see docs/engineering-notes.md: the :root font incident). */
       [data-endfield-balance] [data-endfield-balance-usage-value],
+      [data-endfield-balance] [data-endfield-balance-month-value],
+      [data-endfield-balance] [data-endfield-balance-days-value],
       [data-endfield-balance] [data-endfield-balance-int] {
         font-size: 14px;
         font-weight: 700;
         color: #f1f1ec;
         font-variant-numeric: tabular-nums;
         font-feature-settings: 'tnum' 1, 'ss01' 1;
+      }
+      /* 今日用量后面跟的钱：同一格里的小字副读数，和 ¥ 记号同档灰，不跟 14px 抢。 */
+      [data-endfield-balance] [data-endfield-balance-cost-today] {
+        margin-left: 7px;
+        font-size: 10px;
+        font-weight: 600;
+        color: #a2a1a2;
+        font-variant-numeric: tabular-nums;
       }
       [data-endfield-balance] [data-endfield-balance-frac] {
         font-size: 10px;
