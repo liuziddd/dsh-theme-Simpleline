@@ -100,7 +100,7 @@
       balanceRow: '余额胶囊',
       balanceOn: '开启显示',
       balanceOff: '关闭显示',
-    balanceHintOn: '页面顶部显示钱包余额、今日用量与峰谷状态标，每 60 秒静默刷新一次',
+    balanceHintOn: '页面顶部以三格并列显示余额、今日用量与峰谷时段（含距下次切换的倒计时），余额与用量每 60 秒静默刷新，倒计时按秒走',
     balanceHintOff: '默认关闭；开启后只向本机宿主读取余额与本地用量，不发起外部请求',
     }
     const LOCALE_EN = {
@@ -180,7 +180,7 @@
       balanceRow: 'Balance capsule',
       balanceOn: 'Show',
       balanceOff: 'Hide',
-    balanceHintOn: 'Shows the wallet balance, today\'s usage and a peak/off-peak marker at the top of the page, refreshed silently every 60 seconds',
+    balanceHintOn: 'Shows the wallet balance, today\'s usage and the peak/off-peak window as three parallel cells at the top of the page, with a live countdown to the next switch; the two reads refresh silently every 60 seconds',
     balanceHintOff: 'Off by default; when on it reads the balance and local usage from the host routes only, never from the network directly',
     }
 

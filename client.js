@@ -3286,9 +3286,16 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
     }
     /* ---------- 顶部余额胶囊 ----------
        A fixed stadium at the top of the frame showing three live reads from the
-       DeepSeek account: the wallet balance, today's token usage, and a one-glyph
-       peak/off-peak marker (峰 / 谷). Styled after the Endfield HUD plate: dark
-       pill, white three-layer square mark, ¥ + big tabular number.
+       DeepSeek account as three equal-rank cells divided by hairlines: the wallet
+       balance, today's token usage, and the peak/off-peak state with a live
+       countdown to the next switch (峰时 2:13 转谷). Styled after the Endfield
+       HUD plate: dark pill, white three-layer square mark, a small letter-spaced
+       tag beside big tabular digits.
+
+       WHY THREE CELLS AND NOT ONE RUN-ON LINE. The old plate glued a tiny 今日
+       count onto the wallet reading, so today's usage read as a footnote and the
+       three values ran together. Equal cells with the same tag/digit typography
+       give every read the same weight; the hairline is the only separator.
 
        WHY A HOST ROUTE. Only Host consumers can obtain the request credential
        the account service needs, and only the host can read other sessions'
@@ -3330,7 +3337,8 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
        14:00–18:00，其余时间为低谷。法定节假日全天低谷，调休上班的周末仍按
        周末低谷计（DeepSeek「API 峰谷时间补充说明」2026-09-19）；节假日表摘自
        国办发明电〔2025〕7 号（2026 年）与国办发明电〔2026〕10 号（2027 年）。
-       这里只用它产出「峰 / 谷」一字状态，不再恢复任何价格与倒计时读数。 */
+       这里只用它产出「峰 / 谷」状态，以及「距离下次切换还有多久」的倒计时；倒计时
+       本文件按秒自己算，不需要宿主提供额外数据。 */
     const BALANCE_PEAK_WINDOWS = [[9 * 60, 12 * 60], [14 * 60, 18 * 60]]
     const BALANCE_OFF_PEAK_RANGES = [
       ['2026-01-01', '2026-01-03'], ['2026-02-15', '2026-02-23'], ['2026-04-04', '2026-04-06'],
@@ -3357,6 +3365,46 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
       return BALANCE_PEAK_WINDOWS.some((w) => parts.minutes >= w[0] && parts.minutes < w[1])
     }
 
+    /* ---------- 下一次切换的时刻 ----------
+       解析计算，不逐分钟扫描：谷时找「今天窗口里还没开始的那个」，都过了就看下一个
+       工作日；峰时直接是当前窗口的结束。工作日/节假日判定与 balanceIsPeak 共用同一份
+       表，两者不会互相矛盾。只在查满 21 天仍无峰时段时返回 null（节日表范围内不会
+       发生），调用方按「没有倒计时」处理。 */
+    const balanceIsWorkdayAt = (dayStartMs) => {
+      /* Noon probe: under the fixed +8h read, noon of a Beijing day is that same day. */
+      const parts = balanceBeijingParts(dayStartMs + 12 * 3600 * 1000)
+      const holiday = BALANCE_OFF_PEAK_RANGES.some((r) => parts.key >= r[0] && parts.key <= r[1])
+      return !holiday && parts.weekday !== 0 && parts.weekday !== 6
+    }
+    const balanceNextFlipAt = (ms) => {
+      const parts = balanceBeijingParts(ms)
+      const secondOfMinute = Math.floor((ms % 60000) / 1000)
+      const todayStart = ms - (parts.minutes * 60 + secondOfMinute) * 1000
+      for (let day = 0; day < 21; day++) {
+        const dayStart = todayStart + day * 86400000
+        if (!balanceIsWorkdayAt(dayStart)) continue
+        for (let i = 0; i < BALANCE_PEAK_WINDOWS.length; i++) {
+          const startAt = dayStart + BALANCE_PEAK_WINDOWS[i][0] * 60000
+          const endAt = dayStart + BALANCE_PEAK_WINDOWS[i][1] * 60000
+          if (ms < startAt) return startAt
+          if (ms < endAt) return endAt
+        }
+      }
+      return null
+    }
+    /* 一小时以上给「时:分」，一小时以内给「分:秒」，跨天给「N天N时」——永远不超过
+       6 个字符。倒计时是读数，不是第二行文字，所以宽度靠 ch 定死，不让它抖。 */
+    const balanceCountdownText = (ms) => {
+      const total = Math.max(0, Math.floor(ms / 1000))
+      const pad = (n) => (n < 10 ? '0' + n : String(n))
+      const days = Math.floor(total / 86400)
+      const hours = Math.floor((total % 86400) / 3600)
+      const minutes = Math.floor((total % 3600) / 60)
+      if (days > 0) return days + '天' + hours + '时'
+      if (hours > 0) return hours + ':' + pad(minutes)
+      return pad(minutes) + ':' + pad(total % 60)
+    }
+
     /* Token counts read as a glance, not a ledger: 940 / 12.4k / 1.2M. */
     const balanceCompactTokens = (n) => {
       const value = Number(n)
@@ -3369,6 +3417,8 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
     const isBalanceCapsuleOn = () => prefsGet(BALANCE_KEY) === '1'
     let balanceEl = null
     let balancePollTimer = 0
+    /* 倒计时每秒刷新：数据接口仍是 60s 一次，秒针只碰文本节点。 */
+    let balanceTickTimer = 0
     let balanceBusy = false
     /* 防遮挡状态：两个独立原因（侧栏展开常驻、指针靠近瞬时）合成一个 CSS 属性。 */
     let balanceShadeEl = null
@@ -3528,19 +3578,33 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
       balanceSetText('data-endfield-balance-currency', data.currency === 'USD' ? '$' : '¥')
     }
 
-    /* Today's usage read: one compact token count plus the 峰/谷 marker. Both
-       are plain text writes; the marker also carries a kind attribute so the
-       stylesheet can colour peak against off-peak. */
+    /* Today's usage read: one compact token count. A plain text write — the
+       cell's own label is static markup, so the number is the only changing node. */
     const balancePaintUsage = (payload) => {
       if (balanceEl === null) return
       const total = payload && Number(payload.total)
       balanceSetText('data-endfield-balance-usage-value', balanceCompactTokens(total))
     }
 
+    /* 峰/谷一格同时写三样：当前状态（峰时/谷时）、切换后的状态（转谷/转峰）、
+       倒计时读数。切换时刻只在跨过之后才重算，所以每秒刷新只是一次比较加三次
+       textContent 写入，不做日期运算。 */
+    let balanceFlip = null
+    const balancePhaseState = (now) => {
+      if (balanceFlip !== null && now < balanceFlip.at) return balanceFlip
+      const peak = balanceIsPeak(now)
+      const at = balanceNextFlipAt(now)
+      balanceFlip = at === null ? null : { peak, at }
+      return balanceFlip
+    }
     const balancePaintPhase = () => {
       if (balanceEl === null) return
-      const peak = balanceIsPeak(Date.now())
-      balanceSetText('data-endfield-balance-phase', peak ? '峰' : '谷')
+      const now = Date.now()
+      const state = balancePhaseState(now)
+      const peak = state === null ? balanceIsPeak(now) : state.peak
+      balanceSetText('data-endfield-balance-phase-tag', peak ? '峰时' : '谷时')
+      balanceSetText('data-endfield-balance-phase-next', peak ? '转谷' : '转峰')
+      balanceSetText('data-endfield-balance-phase', state === null ? '--:--' : balanceCountdownText(state.at - now))
       balanceEl.setAttribute('data-endfield-balance-phase-kind', peak ? 'peak' : 'off')
     }
 
@@ -3570,6 +3634,11 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
         clearInterval(balancePollTimer)
         balancePollTimer = 0
       }
+      if (balanceTickTimer !== 0) {
+        clearInterval(balanceTickTimer)
+        balanceTickTimer = 0
+      }
+      balanceFlip = null
       balanceBusy = false
       if (balanceSidebarRo !== null) {
         try { balanceSidebarRo.disconnect() } catch (e) { /* already gone */ }
@@ -3617,16 +3686,29 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
       el.setAttribute('aria-hidden', 'true')
       el.innerHTML =
         '<span data-endfield-balance-icon></span>' +
-        '<span data-endfield-balance-money>' +
+        '<span data-endfield-balance-cell data-endfield-balance-money>' +
+        '<span data-endfield-balance-tag>余额</span>' +
+        '<span data-endfield-balance-value>' +
         '<span data-endfield-balance-currency>¥</span>' +
         '<span data-endfield-balance-int>--</span>' +
         '<span data-endfield-balance-frac></span>' +
         '</span>' +
-        '<span data-endfield-balance-usage>' +
-        '<span data-endfield-balance-usage-label>今日</span>' +
+        '</span>' +
+        '<span data-endfield-balance-rule></span>' +
+        '<span data-endfield-balance-cell data-endfield-balance-usage>' +
+        '<span data-endfield-balance-tag>今日</span>' +
+        '<span data-endfield-balance-value>' +
         '<span data-endfield-balance-usage-value>--</span>' +
         '</span>' +
-        '<span data-endfield-balance-phase>谷</span>'
+        '</span>' +
+        '<span data-endfield-balance-rule></span>' +
+        '<span data-endfield-balance-cell>' +
+        '<span data-endfield-balance-phase-tag>谷时</span>' +
+        '<span data-endfield-balance-value>' +
+        '<span data-endfield-balance-phase>--:--</span>' +
+        '<span data-endfield-balance-phase-next>转峰</span>' +
+        '</span>' +
+        '</span>'
       document.body.appendChild(el)
       balanceEl = el
       /* 停靠位：CSS 在 [data-endfield-balance-position='left'|'right'] 上换
@@ -3645,6 +3727,7 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
       balancePaintPhase()
       void balanceFetch()
       balancePollTimer = setInterval(() => { void balanceFetch() }, BALANCE_POLL_MS)
+      balanceTickTimer = setInterval(balancePaintPhase, 1000)
     }
 
     /* True when a live pill carries a docking attribute that no longer matches
@@ -5757,9 +5840,9 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
          pill. Sits at the TOP CENTER of the frame, below the window chrome,
          over the header — which is why it is pointer-events:none (a caption,
          not a control) and why its z-index stops short of the app's own
-         modals. Layout: a white three-layer square mark, then ¥ with the
-         number big and white. The silhouette is DRAWN by gradients, not
-         rounded: see the stadium note below. */
+         modals. Layout: a white three-layer square mark, then THREE equal cells
+         (余额 / 今日 / 峰时|谷时) separated by hairlines — every cell reads the
+         same way, a small letter-spaced tag beside big tabular digits. */
       /* ---------- 顶部余额胶囊 stadium ----------
          The pill's silhouette is DRAWN, not rounded: two radial-gradient discs
          (one per end, radius = half the height, held in --endfield-balance-cap)
@@ -5788,9 +5871,9 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
         box-sizing: border-box;
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: 0;
         height: 32px;
-        padding: 0 14px;
+        padding: 0 15px;
         /* ZERO on purpose: the background is always clipped by the border
            radius, and the host's root corner-shape: superellipse(1.5) drew
            that clip as a squircle — measured: a settled 32px pill with ~14px
@@ -5832,7 +5915,7 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
         flex: none;
         width: 12px;
         height: 12px;
-        margin-right: 4px;
+        margin-right: 9px;
         border-radius: 3px;
         corner-shape: round !important;
         background: #f1f1ec;
@@ -5853,65 +5936,85 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
         corner-shape: round !important;
         background: #f1f1ec;
       }
-      /* ¥ + integer + fraction are one unbroken run: the reference has no gap
-         between the sign and the digits, so the group owns the baseline. */
-      [data-endfield-balance] [data-endfield-balance-money] {
+      /* 三格同构：每格都是「小标签 + 大数字」，格间只有一根竖细线。三个读数因此
+         等级相同、互不吞并；标签统一 9px/0.08em 灰字、数字统一 14px/700 等宽，
+         所以同一列在每次刷新时位置不动，整条胶囊不会因为数字变宽而抽动。 */
+      [data-endfield-balance] [data-endfield-balance-cell] {
         display: inline-flex;
         align-items: baseline;
+        gap: 5px;
         flex: none;
       }
-      [data-endfield-balance] [data-endfield-balance-currency],
+      [data-endfield-balance] [data-endfield-balance-tag],
+      [data-endfield-balance] [data-endfield-balance-phase-tag] {
+        flex: none;
+        font-size: 9px;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        color: #7b797a;
+      }
+      [data-endfield-balance] [data-endfield-balance-value] {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 1px;
+        flex: none;
+        font-variant-numeric: tabular-nums;
+        font-feature-settings: 'tnum' 1, 'ss01' 1;
+      }
+      /* 竖直分隔线：1px 实心、自身居中对齐，两侧各 11px 呼吸位。 */
+      [data-endfield-balance] [data-endfield-balance-rule] {
+        flex: none;
+        align-self: center;
+        width: 1px;
+        height: 12px;
+        margin: 0 11px;
+        background: rgba(241, 241, 236, 0.18);
+      }
+      /* ¥ 是记号不是读数：比整数位小一号、灰一档；整数位承载金额本身，小数位再压
+         小两档，小数点因此不会和整数抢视线。 */
+      [data-endfield-balance] [data-endfield-balance-currency] {
+        font-size: 10px;
+        font-weight: 600;
+        color: #a2a1a2;
+        margin-right: 1px;
+      }
+      /* Tabular figures on the element itself — never a global font/font-family
+         declaration (see docs/engineering-notes.md: the :root font incident). */
+      [data-endfield-balance] [data-endfield-balance-usage-value],
       [data-endfield-balance] [data-endfield-balance-int] {
         font-size: 14px;
         font-weight: 700;
         color: #f1f1ec;
-        /* Tabular figures on the element itself — never a global font/font-family
-           declaration (see docs/engineering-notes.md: the :root font incident). */
         font-variant-numeric: tabular-nums;
         font-feature-settings: 'tnum' 1, 'ss01' 1;
       }
       [data-endfield-balance] [data-endfield-balance-frac] {
-        font-size: 9px;
+        font-size: 10px;
         font-weight: 600;
         color: #a2a1a2;
         font-variant-numeric: tabular-nums;
       }
-      /* 今日用量与峰谷状态标：两段都是附加读数，各自 flex:none + nowrap，
-         数字走等宽字形，所以只有数字宽度变化、不会换行；用量一段带一个浅色
-         「今日」前缀，状态标只有一个汉字，最小字号的实底小方块。 */
-      [data-endfield-balance] [data-endfield-balance-usage] {
-        display: inline-flex;
-        align-items: baseline;
-        gap: 3px;
-        flex: none;
-        font-size: 9px;
-        font-weight: 600;
-        letter-spacing: 0.02em;
-        color: #a2a1a2;
-        font-variant-numeric: tabular-nums;
-      }
-      [data-endfield-balance] [data-endfield-balance-usage-label] {
-        color: #6f6d6e;
-      }
-      [data-endfield-balance] [data-endfield-balance-usage-value] {
-        font-weight: 700;
-        color: #c9c8c3;
-      }
+      /* 倒计时读数：最小 4.2ch 宽，「7:40」「12:07」都放得下，每秒刷新只动数字；
+         去向（转谷 / 转峰）紧贴读数，不留悬空空隙。 */
       [data-endfield-balance] [data-endfield-balance-phase] {
-        flex: none;
-        font-size: 8px;
+        min-width: 4.2ch;
+        font-size: 14px;
         font-weight: 700;
-        line-height: 1;
-        letter-spacing: 0.06em;
-        padding: 2px 4px 2px 5px;
-        border-radius: 2px;
-        corner-shape: round !important;
-        background: rgba(241, 241, 236, 0.16);
-        color: #a2a1a2;
+        color: #f1f1ec;
+        font-variant-numeric: tabular-nums;
+        font-feature-settings: 'tnum' 1, 'ss01' 1;
       }
-      /* 高峰时段用主题强调色点亮状态标；低谷保持中性灰（不抢余额的读数）。 */
-      [data-endfield-balance][data-endfield-balance-phase-kind='peak'] [data-endfield-balance-phase] {
-        background: rgba(var(--edge-accent-rgb), 0.22);
+      [data-endfield-balance] [data-endfield-balance-phase-next] {
+        font-size: 9px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        color: #7b797a;
+      }
+      /* 高峰时段只点亮峰谷那一格（标签 + 读数 + 去向）；余额与用量保持中性白——
+         强调色是状态标，不是整条胶囊的第二主色。 */
+      [data-endfield-balance][data-endfield-balance-phase-kind='peak'] [data-endfield-balance-phase-tag],
+      [data-endfield-balance][data-endfield-balance-phase-kind='peak'] [data-endfield-balance-phase],
+      [data-endfield-balance][data-endfield-balance-phase-kind='peak'] [data-endfield-balance-phase-next] {
         color: var(--edge-accent);
       }
       /* ---------- 防遮挡：停靠位变体与自动隐藏 ----------
@@ -6162,7 +6265,7 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
       balanceRow: '余额胶囊',
       balanceOn: '开启显示',
       balanceOff: '关闭显示',
-    balanceHintOn: '页面顶部显示钱包余额、今日用量与峰谷状态标，每 60 秒静默刷新一次',
+    balanceHintOn: '页面顶部以三格并列显示余额、今日用量与峰谷时段（含距下次切换的倒计时），余额与用量每 60 秒静默刷新，倒计时按秒走',
     balanceHintOff: '默认关闭；开启后只向本机宿主读取余额与本地用量，不发起外部请求',
     }
     const LOCALE_EN = {
@@ -6242,7 +6345,7 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
       balanceRow: 'Balance capsule',
       balanceOn: 'Show',
       balanceOff: 'Hide',
-    balanceHintOn: 'Shows the wallet balance, today\'s usage and a peak/off-peak marker at the top of the page, refreshed silently every 60 seconds',
+    balanceHintOn: 'Shows the wallet balance, today\'s usage and the peak/off-peak window as three parallel cells at the top of the page, with a live countdown to the next switch; the two reads refresh silently every 60 seconds',
     balanceHintOff: 'Off by default; when on it reads the balance and local usage from the host routes only, never from the network directly',
     }
 

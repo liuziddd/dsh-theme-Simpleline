@@ -1936,9 +1936,9 @@
          pill. Sits at the TOP CENTER of the frame, below the window chrome,
          over the header — which is why it is pointer-events:none (a caption,
          not a control) and why its z-index stops short of the app's own
-         modals. Layout: a white three-layer square mark, then ¥ with the
-         number big and white. The silhouette is DRAWN by gradients, not
-         rounded: see the stadium note below. */
+         modals. Layout: a white three-layer square mark, then THREE equal cells
+         (余额 / 今日 / 峰时|谷时) separated by hairlines — every cell reads the
+         same way, a small letter-spaced tag beside big tabular digits. */
       /* ---------- 顶部余额胶囊 stadium ----------
          The pill's silhouette is DRAWN, not rounded: two radial-gradient discs
          (one per end, radius = half the height, held in --endfield-balance-cap)
@@ -1967,9 +1967,9 @@
         box-sizing: border-box;
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: 0;
         height: 32px;
-        padding: 0 14px;
+        padding: 0 15px;
         /* ZERO on purpose: the background is always clipped by the border
            radius, and the host's root corner-shape: superellipse(1.5) drew
            that clip as a squircle — measured: a settled 32px pill with ~14px
@@ -2011,7 +2011,7 @@
         flex: none;
         width: 12px;
         height: 12px;
-        margin-right: 4px;
+        margin-right: 9px;
         border-radius: 3px;
         corner-shape: round !important;
         background: #f1f1ec;
@@ -2032,65 +2032,85 @@
         corner-shape: round !important;
         background: #f1f1ec;
       }
-      /* ¥ + integer + fraction are one unbroken run: the reference has no gap
-         between the sign and the digits, so the group owns the baseline. */
-      [data-endfield-balance] [data-endfield-balance-money] {
+      /* 三格同构：每格都是「小标签 + 大数字」，格间只有一根竖细线。三个读数因此
+         等级相同、互不吞并；标签统一 9px/0.08em 灰字、数字统一 14px/700 等宽，
+         所以同一列在每次刷新时位置不动，整条胶囊不会因为数字变宽而抽动。 */
+      [data-endfield-balance] [data-endfield-balance-cell] {
         display: inline-flex;
         align-items: baseline;
+        gap: 5px;
         flex: none;
       }
-      [data-endfield-balance] [data-endfield-balance-currency],
+      [data-endfield-balance] [data-endfield-balance-tag],
+      [data-endfield-balance] [data-endfield-balance-phase-tag] {
+        flex: none;
+        font-size: 9px;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        color: #7b797a;
+      }
+      [data-endfield-balance] [data-endfield-balance-value] {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 1px;
+        flex: none;
+        font-variant-numeric: tabular-nums;
+        font-feature-settings: 'tnum' 1, 'ss01' 1;
+      }
+      /* 竖直分隔线：1px 实心、自身居中对齐，两侧各 11px 呼吸位。 */
+      [data-endfield-balance] [data-endfield-balance-rule] {
+        flex: none;
+        align-self: center;
+        width: 1px;
+        height: 12px;
+        margin: 0 11px;
+        background: rgba(241, 241, 236, 0.18);
+      }
+      /* ¥ 是记号不是读数：比整数位小一号、灰一档；整数位承载金额本身，小数位再压
+         小两档，小数点因此不会和整数抢视线。 */
+      [data-endfield-balance] [data-endfield-balance-currency] {
+        font-size: 10px;
+        font-weight: 600;
+        color: #a2a1a2;
+        margin-right: 1px;
+      }
+      /* Tabular figures on the element itself — never a global font/font-family
+         declaration (see docs/engineering-notes.md: the :root font incident). */
+      [data-endfield-balance] [data-endfield-balance-usage-value],
       [data-endfield-balance] [data-endfield-balance-int] {
         font-size: 14px;
         font-weight: 700;
         color: #f1f1ec;
-        /* Tabular figures on the element itself — never a global font/font-family
-           declaration (see docs/engineering-notes.md: the :root font incident). */
         font-variant-numeric: tabular-nums;
         font-feature-settings: 'tnum' 1, 'ss01' 1;
       }
       [data-endfield-balance] [data-endfield-balance-frac] {
-        font-size: 9px;
+        font-size: 10px;
         font-weight: 600;
         color: #a2a1a2;
         font-variant-numeric: tabular-nums;
       }
-      /* 今日用量与峰谷状态标：两段都是附加读数，各自 flex:none + nowrap，
-         数字走等宽字形，所以只有数字宽度变化、不会换行；用量一段带一个浅色
-         「今日」前缀，状态标只有一个汉字，最小字号的实底小方块。 */
-      [data-endfield-balance] [data-endfield-balance-usage] {
-        display: inline-flex;
-        align-items: baseline;
-        gap: 3px;
-        flex: none;
-        font-size: 9px;
-        font-weight: 600;
-        letter-spacing: 0.02em;
-        color: #a2a1a2;
-        font-variant-numeric: tabular-nums;
-      }
-      [data-endfield-balance] [data-endfield-balance-usage-label] {
-        color: #6f6d6e;
-      }
-      [data-endfield-balance] [data-endfield-balance-usage-value] {
-        font-weight: 700;
-        color: #c9c8c3;
-      }
+      /* 倒计时读数：最小 4.2ch 宽，「7:40」「12:07」都放得下，每秒刷新只动数字；
+         去向（转谷 / 转峰）紧贴读数，不留悬空空隙。 */
       [data-endfield-balance] [data-endfield-balance-phase] {
-        flex: none;
-        font-size: 8px;
+        min-width: 4.2ch;
+        font-size: 14px;
         font-weight: 700;
-        line-height: 1;
-        letter-spacing: 0.06em;
-        padding: 2px 4px 2px 5px;
-        border-radius: 2px;
-        corner-shape: round !important;
-        background: rgba(241, 241, 236, 0.16);
-        color: #a2a1a2;
+        color: #f1f1ec;
+        font-variant-numeric: tabular-nums;
+        font-feature-settings: 'tnum' 1, 'ss01' 1;
       }
-      /* 高峰时段用主题强调色点亮状态标；低谷保持中性灰（不抢余额的读数）。 */
-      [data-endfield-balance][data-endfield-balance-phase-kind='peak'] [data-endfield-balance-phase] {
-        background: rgba(var(--edge-accent-rgb), 0.22);
+      [data-endfield-balance] [data-endfield-balance-phase-next] {
+        font-size: 9px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        color: #7b797a;
+      }
+      /* 高峰时段只点亮峰谷那一格（标签 + 读数 + 去向）；余额与用量保持中性白——
+         强调色是状态标，不是整条胶囊的第二主色。 */
+      [data-endfield-balance][data-endfield-balance-phase-kind='peak'] [data-endfield-balance-phase-tag],
+      [data-endfield-balance][data-endfield-balance-phase-kind='peak'] [data-endfield-balance-phase],
+      [data-endfield-balance][data-endfield-balance-phase-kind='peak'] [data-endfield-balance-phase-next] {
         color: var(--edge-accent);
       }
       /* ---------- 防遮挡：停靠位变体与自动隐藏 ----------
