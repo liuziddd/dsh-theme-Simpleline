@@ -121,10 +121,11 @@
 
 ### 余额胶囊（默认关闭）
 
-打开后页面顶部出现一行药丸形胶囊，三项读数**并列同权、用 1px 竖线分隔**：`余额 ¥72.37 │ 今日 88.9M │ 谷时 7:40 转峰`。三格都是「小字标签 + 大字读数」的同一套写法，今日用量不再挂在余额后面当脚注。
+打开后页面顶部出现一行药丸形胶囊，五格读数**并列同权、用 1px 竖线分隔**：`余额 ¥72.37 │ 今日 88.9M ¥1.23 │ 本月 ¥8.90 │ 可撑 61天 │ 谷时 7:40 转峰`。每格都是「小字标签 + 大字读数」的同一套写法，今日用量不再挂在余额后面当脚注，费用也不会另起一行。
 
 - **余额**经宿主路由 `/theme-endfield/balance` 取回：宿主先读本机配置里的 API key 打官方余额接口，拿不到再退回 DSH 的 account 登录服务。两条路都在本机进程内完成，页面不直接连外网。
-- **今日用量**经 `/theme-endfield/usage`：宿主把**本地时区当天**各会话 `assistant/message.usage` 的 `totalTokens` 相加。活跃会话在内存里直接读（`ctx.sessions.list()` + `snapshotEvents()`），已落盘的会话用 `sessionQuery.readSession()` 解码，并且每个本地日只读一次、缓存到日切；候选集先按 `header.createdAt` 收窄到当天，不会为显示一行数字去扫全库。接口里没有金额字段，所以这里是 token 数而不是花费。
+- **今日用量**经 `/theme-endfield/usage`：宿主把**本地时区当天**各会话 `assistant/message.usage` 的 `totalTokens` 相加。活跃会话在内存里直接读（`ctx.sessions.list()` + `snapshotEvents()`），已落盘的会话用 `sessionQuery.readSession()` 解码，并且每个本地日只读一次、缓存到日切；候选集先按 `header.createdAt` 收窄到当天，不会为显示一行数字去扫全库。
+- **费用与可撑天数**来自本机的 `dsh-cost-meter` 插件：宿主用 `ctx.get('costMeter')` 取它的服务，调 `getBillingStatistics({ basis: 'total', displayCurrency: 'CNY' })` 并行读「今日 / 本月 / 近 7 天」三段，只拿聚合后的 `totals.cost`，主题自己**不复制任何价格表**。`可撑 = 余额 ÷ (近 7 天费用 ÷ 7)`，四舍五入到「天」（不足 10 天保留一位小数）。没装 `dsh-cost-meter` 时这三处显示 `—`，不会用 token 数硬折算成钱。
 - **峰 / 谷**完全在 client 本地推算，宿主不提供排班表：工作日 09:00–12:00、14:00–18:00 为高峰，其余（含周末与法定节假日）为低谷，节假日表由主题自己保管（见 [engineering-notes.md § 峰谷时段判定](engineering-notes.md#峰谷时段判定余额胶囊的状态标)）。这一格同时给出**当前状态**（峰时 / 谷时）、**距下次切换的剩余时间**（`7:40`）与**切换去向**（转峰 / 转谷），按秒刷新；高峰时段整格用主题强调色点亮。
 - **刷新**：余额与用量挂载时取一次，之后每 60 秒静默重取一次；取失败保留上一次的值，不弹任何提示。倒计时由 client 自己算，不依赖接口，所以两次轮询之间也在走。
 - **位置与防遮挡**：位置取 `balanceCapsulePosition`（居中 / 左侧 / 右侧），侧栏展开或鼠标停在胶囊附近时自动让位（`balanceCapsuleSidebarHide` / `balanceCapsuleHoverHide`），这套定位逻辑沿用原实现，没有改动。

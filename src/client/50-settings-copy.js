@@ -100,8 +100,8 @@
       balanceRow: '余额胶囊',
       balanceOn: '开启显示',
       balanceOff: '关闭显示',
-    balanceHintOn: '页面顶部以三格并列显示余额、今日用量与峰谷时段（含距下次切换的倒计时），余额与用量每 60 秒静默刷新，倒计时按秒走',
-    balanceHintOff: '默认关闭；开启后只向本机宿主读取余额与本地用量，不发起外部请求',
+    balanceHintOn: '页面顶部以五格并列显示余额、今日用量与费用、本月、近七日折算可撑天数、峰谷时段（含距下次切换的倒计时），数字每 60 秒静默刷新，倒计时按秒走；费用与可撑天数取自本机 dsh-cost-meter 的账本，未装该插件时显示破折号',
+    balanceHintOff: '默认关闭；开启后只向本机宿主读取余额与本地账本，不发起外部请求',
     }
     const LOCALE_EN = {
       nav: 'Endfield Theme',
@@ -180,8 +180,8 @@
       balanceRow: 'Balance capsule',
       balanceOn: 'Show',
       balanceOff: 'Hide',
-    balanceHintOn: 'Shows the wallet balance, today\'s usage and the peak/off-peak window as three parallel cells at the top of the page, with a live countdown to the next switch; the two reads refresh silently every 60 seconds',
-    balanceHintOff: 'Off by default; when on it reads the balance and local usage from the host routes only, never from the network directly',
+    balanceHintOn: 'Shows five parallel cells at the top of the page: balance, today\'s tokens and cost, this month, the number of days the balance lasts at the last seven days\' rate, and the peak/off-peak window with a live countdown to the next switch. Numbers refresh silently every 60 seconds, the countdown ticks every second. Cost and runway come from the local dsh-cost-meter ledger and show a dash when that plugin is absent',
+    balanceHintOff: 'Off by default; when on it reads the balance and the local ledger from the host routes only, never from the network directly',
     }
 
     /* The locale service is optional, exactly like `theme` and `sessions`: the
