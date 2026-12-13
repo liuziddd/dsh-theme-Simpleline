@@ -1,0 +1,9 @@
+node_modules/
+*.log
+.DS_Store
+.dsh-vision-toolkit/
+.kagent/
+.mimosa/
+.claude/
+.workbuddy/
+backups/

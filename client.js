@@ -1,0 +1,6893 @@
+/**
+ * dsh-theme-endfield — Edge Intelligence Theme (browser client bundle)
+ * 还原自《明日方舟：终末地》（Arknights: Endfield）官网的「工业编辑风」。
+ * 参考：https://endfield.hypergryph.com
+ *
+ * Client 半部：
+ *   1) theme.overrideTokens —— 覆盖主题令牌（亮/暗双色），映射终末地官网色板；
+ *   2) insertCss —— 注入字体栈、强调色、直角化、去蓝、hover 反色等全局样式。
+ *      （动态插件环境走 styles.insert；安装为独立 bundle 时把样式表放进
+ *      document.adoptedStyleSheets —— 见该函数上方「WHERE THE SHEET HAS TO LIVE」。）
+ *   3) 设置页「终末地主题设置」—— 设置项按四组分类（主题 / 背景 / 动画 / 娱乐），
+ *      默认值 / 语义标记通过 DSH 的设置命名空间随 profile 落盘。DSH 0.1.7-rc.1 起
+ *      走 client `ctx.configForms`（host index.js 导出的 volatile `Config`，命名空间
+ *      = profile entry id `theme-endfield`）；旧版 DSH 回落到 `ctx.settingsScope`
+ *      （host 的 `ctx.settings.register('dsh-theme-endfield', …)`）。文案跟随 DSH
+ *      的语言设置。不再使用 localStorage：见本文 apply() 顶部
+ *      「Durable preference store」注释。
+ *
+ * 文档：README.md 为索引；设计语言见 docs/design-language.md，
+ * 各开关行为见 docs/features.md，实现决策与实测数据见 docs/engineering-notes.md。
+ *
+ * 由 dsh-client-modules 以 /plugins/theme-endfield/client.js 形式加载；
+ * 通过 `dsh plugin --profile web add github:liuziddd/dsh-theme-endfield-lite` 安装挂载。
+ */
+window.__ModuleLoader__.load({
+	id: "dsh-theme-endfield",
+	factory: (require) => {
+		var module = { exports: {} };
+		var exports = module.exports;
+		Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+
+/* ---------- Build marker: new code must be able to displace old CSS ----------
+   The page-level idempotency flag (window.__dshThemeEndfieldApplied) exists
+   because the installed bundle is mounted twice on some boots (boot loader +
+   cordis composition); only the first mount may own tokens and the sheet.
+
+   A BOOLEAN flag cannot tell those duplicate mounts apart from a REBUILD
+   SWAP: dsh-client-modules puts changed bundles into a live tab through its
+   rebuilt()/HMR hook, i.e. the module is re-evaluated in a page that already
+   ran the previous build, without our dispose ever running. That page carries
+   the flag but the OLD stylesheet, so a plain `if (flag) return` froze the tab
+   on the previous CSS forever — 「代码明明改了，页面还是老样子」, with no error
+   anywhere and no amount of reloading-by-hand in between.
+
+   So the flag is paired with this marker. The window property is written ONLY
+   by this build; a pre-marker build wrote the flag alone, which makes "flag set
+   but no marker" the exact signature of a stale swap and lets apply() fall
+   through and re-install. The marker also rides in the sheet as a comment, so
+   which build is mounted can be read straight out of devtools. Bump it whenever
+   the stylesheet changes. */
+const SHEET_MARKER = 'endfield-build/2026-10-06-darker-dim'
+
+/* WHERE THE SHEET HAS TO LIVE.
+   The app ships its own CSS as ~240 <style> tags that the module loader appends to
+   <head> as each client module evaluates. A theme mounted early appends its own tag
+   BEFORE those, so every rule the theme and the app both declare at the same
+   specificity loses to the app: panel fills, card borders, dialog surfaces and
+   button chrome fall back to the stock look, while the parts the theme owns through
+   variables (paper colour, palette accents, the contour canvases) stay themed. On
+   DSH 0.3.0-rc.1 a cold boot reproduces exactly that — apply() ran with 11 style
+   tags in <head>, the theme's tag landed at index 25 of a final 264 — and a hot
+   reload "fixed" it only because the same CSS then landed last. 0.2 never showed
+   it because the bundle was evaluated after the app had styled itself.
+
+   FIX: install the CSS as a CONSTRUCTED sheet in `document.adoptedStyleSheets`.
+   Measured in Chromium: adopted sheets are ordered after every document <style>
+   regardless of insertion order, so a tag appended later still loses to them. That
+   removes "must be inserted last" from the contract, which no plugin can guarantee.
+   The <style> channel stays as the fallback for a realm without constructable
+   stylesheets, and the dynamic Cordis runner keeps its `styles.insert` channel. */
+const OWN_SHEET_FLAG = 'dsh-theme-endfield'
+
+function isOwnSheet(sheet) {
+  try { return !!sheet && sheet.__dshThemeEndfield === OWN_SHEET_FLAG } catch (e) { return false }
+}
+
+function makeConstructedSheet(css) {
+  try {
+    if (typeof CSSStyleSheet !== 'function') return null
+    const sheet = new CSSStyleSheet()
+    if (typeof sheet.replaceSync !== 'function') return null
+    sheet.replaceSync(css)
+    sheet.__dshThemeEndfield = OWN_SHEET_FLAG
+    /* The build marker used to ride in the sheet only as a CSS comment; a constructed
+       sheet keeps no comments in cssRules, so it also carries the marker as a plain
+       property. Same purpose: "which build is mounted" is readable from the console. */
+    sheet.__dshThemeEndfieldBuildMarker = SHEET_MARKER
+    return sheet
+  } catch (e) { return null }
+}
+
+/* Drop a theme sheet an earlier build left on the page, from either channel. A
+   stale swap must replace the sheet, never stack a second one. */
+function dropOwnSheets() {
+  try {
+    document.querySelectorAll('style[data-plugin="dsh-theme-endfield"]').forEach((old) => old.remove())
+  } catch (e) { /* no inspectable DOM (tests, non-browser host): nothing to clean */ }
+  try {
+    const list = document.adoptedStyleSheets
+    if (!list || typeof list.length !== 'number') return
+    const kept = Array.prototype.filter.call(list, (sheet) => !isOwnSheet(sheet))
+    if (kept.length !== list.length) document.adoptedStyleSheets = kept
+  } catch (e) { /* realm without adoptedStyleSheets */ }
+}
+
+function insertCss(css) {
+  // Dynamic Cordis runner provides the `styles` global; standalone bundle does not.
+  if (typeof styles !== 'undefined' && styles && typeof styles.insert === 'function') {
+    return styles.insert(css)
+  }
+  // Idempotency: the installed bundle can be applied more than once (boot loader +
+  // cordis composition both mount it). Never stack duplicate theme stylesheets.
+  dropOwnSheets()
+  const sheet = makeConstructedSheet(css)
+  if (sheet !== null) {
+    try {
+      document.adoptedStyleSheets = [...Array.prototype.slice.call(document.adoptedStyleSheets || []), sheet]
+      return () => {
+        try {
+          document.adoptedStyleSheets = Array.prototype.slice.call(document.adoptedStyleSheets || [])
+            .filter((kept) => kept !== sheet)
+        } catch (e) { /* document already gone */ }
+      }
+    } catch (e) { /* assignment refused: use the tag instead */ }
+  }
+  const el = document.createElement('style')
+  el.setAttribute('data-plugin', 'dsh-theme-endfield')
+  el.textContent = css
+  document.head.appendChild(el)
+  return () => {
+    if (el.parentNode) el.parentNode.removeChild(el)
+  }
+}
+
+function apply(ctx) {    // Idempotency: the installed bundle can be applied more than once (boot loader +
+    // cordis composition both mount it). Only the first application owns tokens/styles;
+    // duplicate overrideTokens would replace the layer and break the toggle's dispose.
+    // The flag is RELEASED by the run's dispose (see the ctx.effect cleanup below), so
+    // a dispose followed by a re-apply in the same page session mounts the theme again
+    // instead of staying dead until a hard reload.
+    if (typeof window !== 'undefined' && window.__dshThemeEndfieldApplied) {
+      // Same build mounted again (boot loader + cordis composition): the first
+      // mount owns tokens/styles, so leave it alone. A DIFFERENT build means this
+      // module was swapped into a live tab by the rebuilt()/HMR path without a
+      // dispose: the old sheet is still mounted and the flag would freeze the tab
+      // on the old CSS. Drop that stale sheet and fall through to a fresh apply.
+      if (window.__dshThemeEndfieldBuild === SHEET_MARKER) return
+      try { dropOwnSheets() } catch (e) { /* no inspectable DOM (tests, non-browser host): nothing to clean */ }
+    }
+    // Claim the flag only once the theme service is actually there: a boot order where
+    // it is still missing must not lock the flag in place and kill every later apply.
+    const theme = ctx.get('theme')
+    if (theme === undefined) return
+    if (typeof window !== 'undefined') {
+      window.__dshThemeEndfieldApplied = true
+      window.__dshThemeEndfieldBuild = SHEET_MARKER
+    }
+
+    /* ---------- Durable preference store (replaces localStorage) ----------
+       The theme's switches used to persist through `localStorage`, which DSH
+       Desktop broke on every restart: Desktop binds a fresh random localhost
+       port per launch, so the origin (and thus the browser storage scope)
+       changed and the saved settings silently reset to defaults.
+
+       The durable authority is DSH's own settings service, and DSH 0.1.7-rc.1
+       moved it once more. The whole pre-0.1.7 seam — a host
+       `ctx.settings.register(namespace, schema)` persisted by
+       `@deepseek-ai/dsh-settings-file` to `<dshHome>/settings.yaml`, mirrored
+       to the browser as the `ctx.settingsScope` service — is GONE: the package
+       is not in the distribution any more, `settings.yaml` is not the settings
+       carrier, and the client has no `settingsScope` service at all.
+
+       What replaced it (see index.js for the host side):
+
+         host    the plugin entry exports a schemastery `Config` whose fields
+                 are `.volatile()`. `ctx.settings` projects it into a form and
+                 persists user edits into the PROFILE PATCH
+                 (<profile>/cordis.patch.yml) through `ctx.configEditor`,
+                 i.e. a path owned by DSH and independent of the web origin.
+         client  `ctx.get('configForms')` — the settings domain's shared-form
+                 service — `.get(<profile entry id>)` returns that entry's
+                 ConfigForm: getSnapshot() / subscribe() / set() / unset() /
+                 mutate().
+
+       The namespace is now the PROFILE ENTRY ID, not a plugin-chosen string:
+       this package's cordis.patch.yml inserts `id: theme-endfield`, and
+       index.js exports that same id as SETTINGS_ENTRY. Both halves still speak
+       the old namespace string for the legacy fallback and as the prefix of
+       every UI key in the tables below.
+
+       Older hosts (<= 0.1.5-rc.2) keep the old seam, which this file still
+       binds when no `configForms` service exists — see the transport-selection
+       note further down. Either way the values live host-side, so:
+
+         dsh web     (browser, fixed loopback port)  -> host persistence
+         DSH Desktop (browser, random loopback port) -> host persistence
+
+       Both are loopback pages, so DSH resolves the connection to 'host' mode
+       and the values land on disk; a change of port does not move them because
+       nothing lives in browser storage any more. (0.2.1-rc.2 removed the `mode`
+       field from the form snapshot entirely — writes then always ride
+       `remote.settings.mutate()` to the Host document, so "is this page
+       loopback?" is no longer a question that generation can answer or needs.)
+
+       Value model. Namespace fields are the tails of the old localStorage keys
+       and are stored as the same strings, so the semantics (and any older
+       <settings.yaml> section from a prior build) keep scanning identically:
+         default-ON switches store  '1'  and read as  !== '0'
+         default-OFF switches store '0'  and read as  === '1'
+         palette/radius/fps/speed  store one of their documented literals.
+       FIELD_DEFAULTS is the shipped fallback and mirrors index.js.
+
+       Resilience. Before the transport hands us a section (boot), or in an
+       environment with neither settings service at all (an out-of-DSH page,
+       in-process tests), the store falls back to FIELD_DEFAULTS overlaid with
+       any in-page overrides made this session. Writes are committed to the
+       settings transport only when it is ready + writable; otherwise they are
+       kept session-local so toggles still work in place but do not persist
+       (there is no durable backend to persist to — and no localStorage). */
+    /* DSH 0.1.7-rc.1 settings namespace: the profile entry id of this plugin's
+       row (index.js SETTINGS_ENTRY, cordis.patch.yml `id: theme-endfield`).
+       `configForms.get()` is keyed by exactly that string. */
+    const PREFS_ENTRY = 'theme-endfield'
+    /* Pre-0.1.7 namespace string. Still the prefix of every UI key in the
+       tables below, and the namespace the legacy `settingsScope` bind asks
+       for — so it stays even though the modern transport never uses it. */
+    const PREFS_NS = 'dsh-theme-endfield'
+    const PREFS_FIELD_DEFAULTS = {
+      enabled: '1',
+      palette: 'valley',
+      radius: 'square',
+      glass: 'off',
+      contour: '0',
+      contourAnim: '1',
+      contourFps: '24',
+      contourSpeed: '2',
+      contourRenderer: 'canvas',
+      contourScrollPause: '1',
+      contourTrail: '0',
+      watermark: '1',
+      watermarkPersist: '0',
+      /* 顶部余额胶囊 —— opt-in: a fixed capsule at the top of the frame showing the
+         account's wallet balance, fed by the host-side /theme-endfield/balance
+         route. Ships OFF so an upgrade never adds a floating element the user did
+         not ask for. */
+      balanceCapsule: '0',
+      /* 胶囊的停靠位与两条防遮挡子开关：键名沿用原设置项，没有独立的面板
+         行，缺省值即原行为（居中、侧栏展开不隐藏、指针靠近隐藏）。 */
+      balanceCapsulePosition: 'center',
+      balanceCapsuleSidebarHide: '0',
+      balanceCapsuleHoverHide: '1',
+    }
+    /* Convert a namespaced storage key tail to the camelCase field the settings
+       schema declares (index.js FIELD_DEFAULTS). A build that derived the field
+       by stripping the namespace prefix instead left a compound name in its
+       kebab-case spelling, so this conversion is also the read migration for any
+       key the explicit table below does not list. */
+    const prefsFieldFromKey = (rawKey) => {
+      const prefix = PREFS_NS + '-'
+      const tail = rawKey.indexOf(prefix) === 0 ? rawKey.slice(prefix.length) : rawKey
+      return tail.replace(/-([a-z0-9])/g, (_, ch) => ch.toUpperCase())
+    }
+    /* Which schema field each UI/store key names. The left half is the key the
+       theme's own code has always used (the localStorage-era name, which the
+       settings rows, locales and tests all still speak); the right half is the
+       field the HOST registered in its schema (index.js FIELD_DEFAULTS — the
+       only names a scope.set can actually store).
+
+       THEY ARE NOT THE SAME STRING for any compound field, and deriving one
+       from the other by stripping the namespace prefix — the old
+       `k.slice(PREFS_NS.length + 1)` — is the bug this table exists to kill: it
+       turned 'dsh-theme-endfield-contour-anim' into 'contour-anim', while the
+       schema declares 'contourAnim'. Five fields were affected (contourAnim,
+       contourFps, contourSpeed, contourScrollPause,
+       watermarkPersist): the write landed on an UNDECLARED key, schemastery
+       kept it (it validates declared fields and passes extras through) but the
+       declared field stayed at its default, so the switch worked for the page
+       session, persisted junk into settings.yaml, and came back at its default
+       on the next load. Hence "开关刷新后复位".
+
+       Keys are therefore listed EXPLICITLY, never computed. */
+    const PREFS_KEY_TO_FIELD = {
+      'dsh-theme-endfield-enabled': 'enabled',
+      'dsh-theme-endfield-palette': 'palette',
+      'dsh-theme-endfield-radius': 'radius',
+      'dsh-theme-endfield-glass': 'glass',
+      'dsh-theme-endfield-contour': 'contour',
+      'dsh-theme-endfield-contour-anim': 'contourAnim',
+      'dsh-theme-endfield-contour-fps': 'contourFps',
+      'dsh-theme-endfield-contour-speed': 'contourSpeed',
+      'dsh-theme-endfield-contour-renderer': 'contourRenderer',
+      /* The renderer row's own key is the BARE 'contourRenderer' (a
+         localStorage-era name), not the namespaced spelling. It is listed
+         explicitly because test/settings-namespace.test.js requires the table to
+         cover every UI key the panel uses, and because the prefix-strip fallback
+         turning 'contourRenderer' into 'contourrenderer' is exactly the class of
+         silent mismatch this table exists to prevent. */
+      contourRenderer: 'contourRenderer',
+      'dsh-theme-endfield-contour-scroll-pause': 'contourScrollPause',
+      'dsh-theme-endfield-contour-trail': 'contourTrail',
+      'dsh-theme-endfield-watermark': 'watermark',
+      'dsh-theme-endfield-watermark-persist': 'watermarkPersist',
+      'dsh-theme-endfield-balance-capsule': 'balanceCapsule',
+      'dsh-theme-endfield-balance-capsule-position': 'balanceCapsulePosition',
+      'dsh-theme-endfield-balance-capsule-sidebar-hide': 'balanceCapsuleSidebarHide',
+      'dsh-theme-endfield-balance-capsule-hover-hide': 'balanceCapsuleHoverHide',
+    }
+    /* The pre-migration spelling of a compound field, for the sections that the
+       buggy build already wrote: 'contourAnim' -> 'contour-anim'. Derived from
+       the table (not from the schema, which cannot know it) so the two can never
+       drift, and only for fields that really do have a distinct legacy double:
+       every single-word field maps to itself and is skipped, and so is the bare
+       localStorage-era key ('contourRenderer') whose prefix-strip yields the
+       empty string — it never had a legacy spelling, and admitting '' as a
+       "legacy key" would put a nonsense entry in the map. */
+    const PREFS_FIELD_TO_LEGACY_KEY = (() => {
+      const m = {}
+      for (const field of Object.keys(PREFS_KEY_TO_FIELD)) {
+        const f = PREFS_KEY_TO_FIELD[field]
+        const legacy = field.slice(PREFS_NS.length + 1)
+        if (legacy !== '' && legacy !== f) m[f] = legacy
+      }
+      return m
+    })()
+    /* The single place a UI/store key turns into a schema field name: both the
+       read path (prefsGet) and the write path (prefsSet/prefsCommit) go through
+       it, so a switch can never read a field other than the one it writes. A key
+       that is already a field name passes through, which is what the settings
+       panel's own state and the tests use. */
+    const prefsFieldOf = (rawKey) => {
+      if (Object.prototype.hasOwnProperty.call(PREFS_KEY_TO_FIELD, rawKey)) return PREFS_KEY_TO_FIELD[rawKey]
+      if (Object.prototype.hasOwnProperty.call(PREFS_FIELD_DEFAULTS, rawKey)) return rawKey
+      /* Last resort: a key this table does not list. It is camelCased through
+         prefsFieldFromKey rather than handed back as the raw tail, so a compound
+         name reaching this path still lands on the camelCase field the host
+         DECLARES instead of on an undeclared kebab key — which is precisely the
+         failure mode the table above exists to prevent, and which a future
+         compound row could otherwise reintroduce silently. */
+      return prefsFieldFromKey(rawKey)
+    }
+    const prefsListeners = []
+    const prefsLocal = Object.assign({}, PREFS_FIELD_DEFAULTS) // schema defaults, for boot / no transport
+    // The subset of prefsLocal a USER has actually edited this session. It is what
+    // prefsGetValue overlays on the fetched section: prefsLocal as a whole carries
+    // the shipped defaults, so overlaying all of it would shadow the very values
+    // the host just served (watermark off would read back as its default on).
+    const prefsLocalEdited = new Set()
+    // Fields a panel toggle changed so far but that have not yet been durably
+    // committed to the host scope. If the scope was not ready at apply() time and
+    // only appears later, these are replayed so a pre-bind edit still persists
+    // instead of silently living in page-only memory.
+    const prefsDirty = new Set()
+    // Fields whose value THIS SESSION changed (see prefsSet), regardless of where
+    // that edit currently stands. Used to tell "the host already holds this value"
+    // apart from "the user put it back to a value the host happens to hold":
+    // only the former means there is nothing left to persist.
+    const prefsEdited = new Set()
+    let prefsFieldValue = null // last schema-resolved user+base+defaults section from the scope, if any
+    /* The bound settings transport: a DSH 0.1.7 `ConfigForm` or a legacy
+       `settingsScope`. Both answer getSnapshot()/subscribe()/set(), which is
+       all the store below needs; `prefsScopeKind` records which one it is (for
+       diagnostics and the write-settlement contract). */
+    let prefsScope = null
+    let prefsScopeKind = null // 'configForms' | 'settingsScope' | null
+    let prefsScopeNs = null // the namespace / profile entry id the scope came from
+    let prefsUnsubscribe = null // disposer of the active scope subscription, if any
+    let prefsBindTimer = null // retry handle for a settings transport that arrives late
+    let prefsRetryTimer = null // bounded retry for held edits whose ready cue has not arrived
+    let prefsSettleTimer = null // bounded settle watch for a transport bound before it was ready
+    // Max held-edit retry passes. The ready transition is normally the cue; this
+    // bounded timer is the safety net for a mirror whose first describe predates
+    // a late host registration and sees no document commit to rerun on.
+    const PREFS_RETRY_LIMIT = 20 // ~20 * 500ms = up to ~10s after the last held edit
+    let prefsRetryCount = 0
+    // True while prefsReplayDirty is mid-pass. A normal DSH scope.set is async,
+    // but the mirror can fold a ready snapshot in synchronously (and document
+    // mocks/transitions too), which would re-enter the replay from the theme's
+    // own subscription and write the same held edits twice. The bus flag makes a
+    // single replay pass authoritative; re-entrant calls become no-ops.
+    let prefsReplayBusy = false
+    /* Theme layers install *their* reconcile here once they exist (updated from
+       the bottom of apply) so a transport event can live-apply a real change. */
+    let reconcileFromPrefs = null
+    /* Whether the settings page has rendered its body, for the boot report: a
+       report from a page whose settings page was never opened is expected to
+       show nothing, and must not be mistaken for a failure. */
+    let panelMounted = false
+    /* --- transport selection ------------------------------------------------
+       Two DSH generations expose the same durable-preference seam under
+       different names, and the theme has to work on both without throwing on
+       whichever is absent:
+
+         0.1.7-rc.1   cfg = ctx.get('configForms')   (the settings domain's
+                      shared-form service)
+                      cfg.get(<profile entry id>) -> ConfigForm with
+                      getSnapshot() / subscribe() / set() / unset() / mutate()
+                      and a snapshot of { status, value, base, user, revision,
+                      writable, mode }. set() returns Promise<boolean>: false
+                      means the Host refused or SKIPPED the write (the classic
+                      case being memory mode on a non-loopback page).
+                      0.2.1-rc.2 keeps this seam but DELETED `mode`: the
+                      snapshot is { status, value, base, user, revision,
+                      writable } and every accepted set() is a
+                      remote.settings.mutate() against the Host document.
+                      Treat a missing `mode` as durable; only an explicit
+                      mode:'memory' (0.1.7 on a non-loopback page) refuses.
+         <=0.1.5-rc.2 binder = ctx.get('settingsScope') / ctx.settingsScope
+                      binder.bind({ namespace, decode }) -> scope with the same
+                      snapshot fields, and a fire-and-forget set().
+
+       Same snapshot vocabulary, same write intent, so everything downstream of
+       acquisition is shared; only the lookup, the namespace string and the
+       settlement of set() differ. `configForms` is tried FIRST because on
+       0.1.7 the legacy service does not exist at all.
+
+       A ConfigForm is keyed by the PROFILE ENTRY ID, which the patch layer
+       assigns: this package's own bundle patch inserts `theme-endfield`, but a
+       hand-written insert may use the package name and the loader's tree path
+       prefixes include groups with `include:`. PREFS_ENTRY_CANDIDATES lists the
+       spellings this package can be installed under, in likelihood order.
+       Acquisition prefers whichever candidate the Host actually SERVES and
+       otherwise binds the first one immediately: a form is only a lazy view over
+       the shared mirror, so binding early is what lets a slow boot deliver its
+       section late instead of losing that page load's settings entirely. A wrong
+       guess self-heals — while the bound form reports 'unavailable' and the
+       mirror reloads, prefsOnScopeChange moves the binding to whichever
+       candidate is served. */
+    const PREFS_ENTRY_CANDIDATES = [
+      PREFS_ENTRY,                   // this package's cordis.patch.yml row id
+      'include:' + PREFS_ENTRY,      // loader tree path when bundle-mounted
+      PREFS_NS,                      // a row inserted under the old namespace name
+      'include:' + PREFS_NS,
+    ]
+    /* The 0.1.7 shared-form service, or undefined on a host that has none. Both
+       access forms are tried: the injected-property spelling DSH's own client
+       plugins use, then the optional-lookup form this module has always used. */
+    const getConfigForms = () => {
+      try {
+        if (ctx.configForms !== undefined && ctx.configForms !== null
+          && typeof ctx.configForms.get === 'function') return ctx.configForms
+      } catch (e) { /* property may be a getter that throws when not available */ }
+      try {
+        const forms = ctx.get('configForms')
+        if (forms !== undefined && forms !== null && typeof forms.get === 'function') return forms
+      } catch (e) { /* optional service lookup */ }
+      return undefined
+    }
+    // Try the idiomatic injected-property access first (how DSH client plugins like
+    // dsh-client-locale consume services — exports.inject plus `ctx.xxx`), then
+    // the lookup form this module has historically used for optional services.
+    const getSettingsScopeBinder = () => {
+      try {
+        if (ctx.settingsScope !== undefined && ctx.settingsScope !== null
+          && typeof ctx.settingsScope.bind === 'function') return ctx.settingsScope
+      } catch (e) { /* property may be a getter that throws when not available */ }
+      try { return ctx.get('settingsScope') } catch (e) { return undefined }
+    }
+    /* The namespaces the Host's describe view actually SERVES, for diagnostics.
+       This is the one fact that tells "the host half exported no Config" apart
+       from "the client bound an entry spelling this install does not use": both
+       leave the bound form unserved, and only the served list says which one
+       happened. Returns null while the mirror has not answered yet. */
+    const prefsServedNamespaces = () => {
+      try {
+        const forms = getConfigForms()
+        if (forms === undefined || typeof forms.describe !== 'function') return null
+        const mirrored = forms.describe().getSnapshot()
+        const view = mirrored && mirrored.view
+        if (!view || !Array.isArray(view.namespaces)) return null
+        return view.namespaces.map((row) => row && row.ns)
+      } catch (e) { return null }
+    }
+    /* Snapshot of any transport object, or null when it cannot be read. */
+    const prefsSnapshotOf = (scope) => {
+      if (!scope || typeof scope.getSnapshot !== 'function') return null
+      try { return scope.getSnapshot() } catch (e) { return null }
+    }
+    /* The first CANDIDATE spelling the Host actually serves (status 'ready'),
+       or null. Kept separate from acquisition because it is also the re-check a
+       bound-but-unserved form runs when the mirror reloads. */
+    const prefsFindReadyForm = () => {
+      const forms = getConfigForms()
+      if (forms === undefined) return null
+      for (const ns of PREFS_ENTRY_CANDIDATES) {
+        let form = null
+        try { form = forms.get(ns) } catch (e) { form = null }
+        if (!form || typeof form.getSnapshot !== 'function') continue
+        const snap = prefsSnapshotOf(form)
+        if (snap !== null && snap.status === 'ready') return { scope: form, kind: 'configForms', ns }
+      }
+      return null
+    }
+    /* Acquire the transport for this page.
+       A SERVED candidate wins outright. Otherwise the FIRST candidate is bound
+       anyway, even while the mirror is still 'loading' or reports it
+       'unavailable': a ConfigForm always exists (it is a lazy view over the
+       shared mirror), and binding it immediately is what lets a slow or
+       later-served Host still deliver its section through the subscription —
+       exactly how the legacy binder behaved. A wrong guess is not fatal:
+       prefsOnScopeChange re-selects as soon as another candidate is served. */
+    const acquirePrefsScope = () => {
+      const ready = prefsFindReadyForm()
+      if (ready !== null) return ready
+      const forms = getConfigForms()
+      if (forms !== undefined) {
+        for (const ns of PREFS_ENTRY_CANDIDATES) {
+          let form = null
+          try { form = forms.get(ns) } catch (e) { form = null }
+          if (form && typeof form.getSnapshot === 'function') return { scope: form, kind: 'configForms', ns }
+        }
+      }
+      const binder = getSettingsScopeBinder()
+      if (binder !== undefined && binder !== null && typeof binder.bind === 'function') {
+        let scope = null
+        try { scope = binder.bind({ namespace: PREFS_NS, decode: prefsResolveSection }) } catch (e) { dbg('bind threw', e && e.message); scope = null }
+        if (scope !== null && scope !== undefined) return { scope, kind: 'settingsScope', ns: PREFS_NS }
+      }
+      return null
+    }
+    /* A schema-accepted section from the transport, else in-memory defaults
+       (PREFS_FIELD_DEFAULTS is the fallback BEFORE a first section arrives).
+       Fields the user has edited this session are overlaid ON TOP on purpose: a
+       toggle writes prefsLocal synchronously and only then does the host echo the
+       section back, so reading the fetched section first would show the panel the
+       new state while the theme still acted on the old one until the round-trip
+       closed. Only EDITED fields are overlaid (see prefsLocalEdited), so a served
+       value for any other field is still what the theme reads. */
+    let prefsOverlayCache = null
+    const prefsGetValue = () => {
+      const base = prefsFieldValue || PREFS_FIELD_DEFAULTS
+      if (prefsLocalEdited.size === 0) return base
+      /* Hot path: the contour loop and the watermark observer read prefs many
+         times per frame. Rebuilding this overlay per read allocated a fresh
+         ~24-key object every time; caching it against the base-section
+         REFERENCE keeps those reads allocation-free. prefsSet invalidates on
+         every edit (the only place prefsLocalEdited grows), and a new section
+         from the host arrives as a different `base` reference, so a stale pair
+         can never be served. Callers treat the result as read-only — prefsGet
+         is the sole runtime consumer and only reads single fields. */
+      if (prefsOverlayCache !== null && prefsOverlayCache.base === base) return prefsOverlayCache.out
+      const out = Object.assign({}, base)
+      for (const field of prefsLocalEdited) out[field] = prefsLocal[field]
+      prefsOverlayCache = { base, out }
+      return out
+    }
+    /** read one field as its raw stored string: <stored-or-default>, never null. */
+    const prefsGet = (rawKey) => {
+      const field = prefsFieldOf(rawKey)
+      const sec = prefsGetValue()
+      if (sec && Object.prototype.hasOwnProperty.call(sec, field)) return String(sec[field])
+      return PREFS_FIELD_DEFAULTS[field]
+    }
+    /** subscribe to any change of the whole namespace (transport or local). */
+    const prefsSubscribe = (listener) => {
+      prefsListeners.push(listener)
+      return () => {
+        const i = prefsListeners.indexOf(listener)
+        if (i >= 0) prefsListeners.splice(i, 1)
+      }
+    }
+    const prefsEmit = () => {
+      for (const l of prefsListeners.slice()) { try { l() } catch (e) { /* keep going */ } }
+      if (reconcileFromPrefs) try { reconcileFromPrefs() } catch (e) { /* keep going */ }
+    }
+    const dbg = (...a) => { try { if (typeof console !== 'undefined' && console.warn) console.warn('[dsh-theme-endfield:prefs]', ...a) } catch (e) { /* noop */ } }
+
+    /* --- Durable write gate -----------------------------------------------
+       A scope snapshot from @deepseek-ai/dsh-client-ui-settings carries the
+       flags below; the ones that must ALL hold before a scope.set can durably
+       land are:
+         status  === 'ready'  the Host's describe view actually SERVES this
+                              namespace and a decoded value stands. It stays
+                              'loading' before the first accepted section and
+                              becomes 'unavailable' when the namespace is NOT in
+                              the host's served list (the host half has not run
+                              its ctx.settings.register(...) yet, or the mirror
+                              last fetched before it appeared). A scope.set into
+                              a 'loading'/'unavailable' host scope reaches no
+                              durable store.
+         writable=== true     the Host document accepts writes.
+         mode    === 'host'   OPTIONAL. Loopback page syncing the Host
+                              document; 'memory' (a non-loopback page) never
+                              persists. @deepseek-ai/dsh-client-ui-settings
+                              0.2.1-rc.2 DELETED this field (and the whole
+                              `persistence` concept) along with the CSS
+                              'memory' mode, so on that generation the
+                              snapshot is only { status, value, base, user,
+                              revision, writable } and a missing `mode` means
+                              "no persistence policy to consult": every
+                              write rides ctx.remote.settings.mutate() to the
+                              Host document. Only a snapshot that explicitly
+                              says mode:'memory' (0.1.7-rc.*, a non-loopback
+                              page) may refuse the write; `undefined` must be
+                              treated as durable, or a 0.2.1 page would hold
+                              every edit forever and log exactly the
+                              `mode= undefined` boot report this gate is
+                              meant to explain.
+       Gating on snap.writable ALONE is the old bug: a host-mode describe view
+       answers writable=true even while this namespace is still unserved, so the
+       old code fired scope.set into a namespace the host had not registered,
+       cleared the dirty mark and logged the misleading
+       `commit ... status= unavailable` warn — the preference kept working for
+       the page session but vanished on the next reload. We issue a real wire
+       write only once the namespace is genuinely served, and keep the edit
+       dirty so a later ready transition (re)plays it. */
+    const prefsSnap = () => {
+      const scope = prefsScope
+      if (!scope) return null
+      try { return scope.getSnapshot() } catch (e) { return null }
+    }
+    /* `mode` is a 0.1.7-only snapshot field (see the gate note above): it is
+       absent on 0.2.1-rc.2+, where absence means "always durable", and only an
+       explicit mode:'memory' still vetoes a write. */
+    const prefsDurablyServed = (snap) => !!snap
+      && (snap.mode === undefined || snap.mode === 'host')
+      && snap.status === 'ready'
+      && !!snap.writable
+    /* One field write through the bound transport, with one settlement contract
+       for both generations. The legacy scope.set() is fire-and-forget; a
+       ConfigForm's set() returns Promise<boolean>, where false means the Host
+       REFUSED or SKIPPED the write (most commonly memory mode on a non-loopback
+       page) and a rejection means the wire call failed. Either way the edit is
+       put back into prefsDirty so a later ready/replay pass retries it instead
+       of the setting looking saved while nothing reached the document.
+       Deliberately NOT marked dirty up front for a thenable write: DSH's own
+       client folds an ACCEPTED write into the shared mirror before the returned
+       promise resolves, so a synchronous dirty mark would make every toggle
+       emit a redundant second write. A late repair beats a duplicate write.
+       @returns true when the write was issued (not when it was accepted). */
+    /* Set by the dispose effect below. A scope.set() promise that settles after
+       the run ended must not re-arm the retry loop: every reader it would consult
+       is nulled, so the loop would tick its full budget against a dead run. */
+    let prefsDisposed = false
+    const prefsWriteField = (field, value) => {
+      const scope = prefsScope
+      if (!scope || typeof scope.set !== 'function') return false
+      let result = null
+      try { result = scope.set(field, String(value)) } catch (e) {
+        dbg('set threw', field, e && e.message)
+        prefsDirty.add(field)
+        return false
+      }
+      if (result && typeof result.then === 'function') {
+        result.then((ok) => {
+          if (prefsDisposed) return
+          if (ok === false) {
+            dbg('set REFUSED by the host', field, value)
+            prefsDirty.add(field)
+            prefsScheduleRetry()
+          } else {
+            prefsDirty.delete(field)
+          }
+        }, (e) => {
+          if (prefsDisposed) return
+          dbg('set REJECTED', field, value, String(e && e.message || e))
+          prefsDirty.add(field)
+        })
+      } else {
+        prefsDirty.delete(field)
+      }
+      return true
+    }
+    /* Push edits recorded while the scope was not durably served as soon as it
+       is (bind catch-up + an unavailable/loading -> ready subscription both call
+       this). A dirty field is cleared only once it is WRITTEN to a served host
+       scope, or once the host's own FETCHED section already holds that exact
+       value. Guarded against races the same way as prefsCommit: a rejected async
+       write keeps the field for a later try. */
+    const prefsReplayDirty = () => {
+      if (prefsReplayBusy) return
+      if (prefsDirty.size === 0) return
+      prefsReplayBusy = true
+      try {
+        const snap = prefsSnap()
+        const durable = prefsDurablyServed(snap)
+        for (const field of Array.from(prefsDirty)) {
+          const local = prefsLocal[field]
+          const hostValue = snap && snap.value
+            ? (Object.prototype.hasOwnProperty.call(snap.value, field) ? String(snap.value[field]) : undefined)
+            : undefined
+          /* An edit the host ALREADY holds needs no write — provided the host
+             really holds it, rather than the user having just typed that value
+             back in. Those differ in exactly one case, and it is the one that
+             matters: the user reverts a field to a value the host's stale view
+             still reports (the pre-migration default is the common one), and
+             skipping the write would silently drop the revert. So only a field
+             this session never edited is cleared on equality; an edited field is
+             cleared by its write.
+             Equality with the shipped DEFAULT is likewise not a reason to clear:
+             the host may still hold a non-default value, and "put it back to the
+             default" is then a real edit that has to reach the document. */
+          if (local === hostValue && !prefsEdited.has(field)) {
+            prefsDirty.delete(field)
+            continue
+          }
+          if (!durable) continue
+          // Optimistically clear; a refused/rejected write puts the field back
+          // into prefsDirty from prefsWriteField's settlement handler.
+          if (prefsWriteField(field, local)) {
+            dbg('replayed held', field, '=', local)
+            prefsDirty.delete(field)
+          }
+        }
+      } finally {
+        prefsReplayBusy = false
+      }
+    }
+    /* Bounded safety net for a held edit whose "ready" cue never arrives on its
+       own. A normal scope subscription fires on the ready transition and replays
+       immediately; this is only for a mirror whose first describe predated a late
+       host registration and that sees no intermediate document commit / reconnect
+       to rerun on. Each tick simply calls prefsReplayDirty() again; once nothing
+       is held (all written) the loop stops itself. Stops after PREFS_RETRY_LIMIT
+       ticks so an environment where the namespace is genuinely never served does
+       not spin forever. */
+    const prefsStopRetry = () => {
+      if (prefsRetryTimer !== null && typeof clearTimeout === 'function') clearTimeout(prefsRetryTimer)
+      prefsRetryTimer = null
+      prefsRetryCount = 0
+    }
+    const prefsScheduleRetry = () => {
+      if (prefsDisposed) return
+      // Nothing held any more: no reason to keep ticking.
+      if (prefsDirty.size === 0) { prefsStopRetry(); return }
+      // A durably-served scope needs no timer — its subscription replays fast.
+      if (prefsDurablyServed(prefsSnap())) { prefsStopRetry(); return }
+      if (prefsRetryTimer !== null) return // already ticking
+      if (typeof setTimeout !== 'function') return // no timer environment
+      prefsRetryCount = 0
+      const tick = () => {
+        prefsRetryTimer = null
+        prefsRetryCount += 1
+        if (prefsRetryCount > PREFS_RETRY_LIMIT) { prefsStopRetry(); return }
+        if (prefsDirty.size === 0) { prefsStopRetry(); return }
+        if (prefsDurablyServed(prefsSnap())) { prefsStopRetry(); return }
+        prefsReplayDirty()
+        if (prefsDirty.size > 0) prefsRetryTimer = setTimeout(tick, 500)
+        else prefsStopRetry()
+      }
+      prefsRetryTimer = setTimeout(tick, 500)
+    }
+    const prefsCommit = (field, encoded) => {
+      // Best-effort durable write. A real wire write happens only while the
+      // scope is durably served (see the gate note above); before that we stay
+      // session-local, record the edit in prefsDirty and let prefsReplayDirty
+      // push it once the namespace is served. We deliberately do NOT
+      // prefsEmit() here: the caller's toggle already reconciles the layer it
+      // changes, and the authoritative echo arrives through the scope
+      // subscription below, so an immediate synchronous emit would do the same
+      // work twice.
+      const scope = prefsScope
+      if (scope) {
+        const snap = prefsSnapshotOf(scope)
+        if (prefsDurablyServed(snap)) {
+          dbg('commit', field, '=', encoded, 'via', prefsScopeKind, prefsScopeNs, 'status=', snap.status, 'mode=', snap.mode)
+          prefsWriteField(field, encoded)
+          return true
+        }
+        dbg('held (namespace not durably served yet)', field, '=', encoded, 'snap=', snap === null ? null : { status: snap.status, writable: snap.writable, mode: snap.mode }, 'hostServes=', prefsServedNamespaces())
+      } else {
+        dbg('commit with NO settings transport bound (page-local only)', field, encoded, 'hostServes=', prefsServedNamespaces())
+      }
+      prefsDirty.add(field)
+      prefsScheduleRetry()
+      return false
+    }
+    /** write one field with the exact stored-string value the UI derives. */
+    const prefsSet = (rawKey, encoded) => {
+      const field = prefsFieldOf(rawKey)
+      prefsLocal[field] = String(encoded)
+      prefsLocalEdited.add(field)
+      prefsEdited.add(field)
+      prefsOverlayCache = null
+      prefsCommit(field, prefsLocal[field])
+    }
+    /* Normalize a section the transport handed us to a full set of SCHEMA
+       fields: the declared fields the mirror resolved, plus schema defaults for
+       any it has not. Field names come from the one table (prefsFieldOf), so a
+       section is keyed exactly the way the theme reads it. */
+    const prefsResolveSection = (section) => {
+      const out = Object.assign({}, PREFS_FIELD_DEFAULTS)
+      if (section === null || typeof section !== 'object') return out
+      for (const field of Object.keys(PREFS_FIELD_DEFAULTS)) {
+        if (Object.prototype.hasOwnProperty.call(section, field)) out[field] = String(section[field])
+      }
+      return out
+    }
+    /* Sections written by the BUILD THAT SHIPPED THE FIELD-NAME BUG still carry
+       the pre-migration spelling of a compound field ('contourAnim' written as
+       'contour-anim'), because that write landed on an undeclared key the schema
+       passes through instead of storing it into the declared field. Without this
+       pass the user's stored choice is ignored and the field default silently
+       wins — for them the switch would look like it reset again after the fix.
+       Returns the [field, value] pairs whose recorded legacy value is the one to
+       honour, i.e. the edits that need re-committing onto the declared field.
+
+       WHEN IS THE DECLARED FIELD THE USER'S OWN VALUE? This is the whole
+       question, because a fetched section ALWAYS carries every declared field:
+       the schema merges its defaults into the stored section, so
+       `hasOwnProperty` cannot tell a user-set value from an implied default.
+       And in practice only ONE signal can: a value that differs from the shipped
+       default. A declared field sitting at its default is indistinguishable from
+       an untouched one — the section is the merged view, so nothing survives in
+       it to say whether the document stored that default or the schema inserted
+       it. Therefore:
+
+         declared absent or === default  -> nothing recorded a choice for this
+                                            field, so the stray legacy key is the
+                                            only trace of one: honour it.
+         declared set to anything else    -> a correctly-writing build stored it,
+                                            so it wins and the stray key is
+                                            ignored. (Never let the pre-migration
+                                            spelling overwrite a real edit.)
+
+       That makes the migration idempotent in the good direction: after the value
+       is re-committed, the declared field is non-default and the stray key can
+       never win again. */
+    const prefsLegacyFields = (section) => {
+      const out = []
+      if (section === null || typeof section !== 'object') return out
+      for (const field of Object.keys(PREFS_FIELD_TO_LEGACY_KEY)) {
+        const legacy = PREFS_FIELD_TO_LEGACY_KEY[field]
+        if (!Object.prototype.hasOwnProperty.call(section, legacy)) continue
+        const value = section[legacy]
+        if (value === undefined || value === null || String(value) === '') continue
+        const declared = Object.prototype.hasOwnProperty.call(section, field) ? String(section[field]) : undefined
+        if (declared !== undefined && declared !== PREFS_FIELD_DEFAULTS[field]) continue
+        out.push([field, String(value)])
+      }
+      return out
+    }
+    /* Re-commit a legacy-spelled value onto the declared field, once. Writes go
+       through prefsSet, i.e. through the same durable gate as a user toggle: on a
+       served scope it lands on the schema field immediately, on one that is not
+       served yet it is held and replayed (and mirrored locally, so the theme
+       behaves correctly meanwhile). The stale key itself is left in the document
+       — the theme no longer declares or reads it, and rewriting a section it does
+       not own would be a bigger hammer than the bug deserves. */
+    const prefsMigrated = new Set()
+    // The section object this pass has already run against. A section is a fresh
+    // object on every transport update, so identity is what says "this document
+    // has not been examined yet" — and it keeps the pass from re-running against
+    // its own writes within the same snapshot.
+    let prefsMigratedFor = null
+    const prefsMigrateLegacy = (section) => {
+      if (section === null || typeof section !== 'object') return
+      if (section === prefsMigratedFor) return
+      prefsMigratedFor = section
+      for (const [field, value] of prefsLegacyFields(section)) {
+        if (prefsMigrated.has(field)) continue
+        prefsMigrated.add(field)
+        dbg('migrating legacy-spelled field', PREFS_FIELD_TO_LEGACY_KEY[field], '->', field, '=', value)
+        prefsSet(field, value)
+      }
+    }
+    /* Everything a bound transport needs after acquisition: adopt the initial
+       snapshot, subscribe, then run the catch-up / legacy-repair / settled
+       passes the single-transport version already ran. */
+    /* Drop the active transport subscription, if any. Called by the re-selection
+       below (switching to a different entry spelling) and by run teardown. */
+    const prefsReleaseSubscription = () => {
+      if (typeof prefsUnsubscribe === 'function') {
+        try { prefsUnsubscribe() } catch (e) { /* the transport may already be gone */ }
+      }
+      prefsUnsubscribe = null
+    }
+    const prefsOnScopeChange = (scope) => {
+      const snap = prefsSnapshotOf(scope)
+      if (snap === null) return
+      /* Re-selection. A form bound before the mirror answered reports 'loading'
+         (bound while the Host was still sending its describe view) or
+         'unavailable' (this install does not use that entry spelling); the
+         moment the Host serves one of the OTHER candidates, move the binding
+         there instead of staying deaf to the real entry. Re-selection uses a
+         ready-only scan, so it can never bounce between two unserved
+         candidates.
+
+         'loading' is included in the trigger — not only 'unavailable' — because
+         a real boot binds during exactly that window: client.js reaches
+         acquirePrefsScope() while the mirror is still fetching, so the FIRST
+         candidate is bound with status:'loading'. If that guess is the wrong
+         spelling, the fix-up has to happen on the unserved side of the
+         transition; waiting for 'unavailable' alone misses a wrong form that
+         goes straight from 'loading' to a served other candidate. */
+      if ((snap.status === 'unavailable' || snap.status === 'loading') && prefsScopeKind === 'configForms') {
+        const ready = prefsFindReadyForm()
+        if (ready !== null && ready.ns !== prefsScopeNs) {
+          dbg('re-selecting settings entry', prefsScopeNs, '->', ready.ns)
+          prefsReleaseSubscription()
+          prefsScope = null
+          prefsScopeKind = null
+          prefsScopeNs = null
+          prefsBindScope(ready)
+          // A re-selection happens long after apply() (the mirror answered
+          // late), so the theme is already mounted and must reconcile onto the
+          // section that just arrived. Harmless at apply time, where no layer
+          // has installed its reconciler yet.
+          prefsEmit()
+          return
+        }
+      }
+      /* ONLY a status that cannot carry a section is ignored here. 'loading' is
+         deliberately NOT ignored: it is the state a real page load STARTS in
+         (the Host serves the section over the wire, so the bound form reports
+         status:'loading', writable:false, valueKeys:0 while apply() runs), and
+         the transition that matters — loading -> ready — is a single
+         subscription event. Returning early on 'loading' swallowed exactly that
+         event, so a section that settled after the bind never reached
+         prefsFieldValue and the held edits were never replayed onto it.
+         Everything then fell back to the schema defaults until the next reload,
+         even though the Host had served the user's values. The bounded settle watch usually rescued it, which is why
+         the failure was intermittent rather than total. */
+      if (snap.status !== 'ready' && snap.status !== 'unavailable' && snap.status !== 'loading') return
+      if (snap.status === 'ready' && snap.value !== undefined) prefsFieldValue = prefsResolveSection(snap.value)
+      // An unavailable/loading -> ready transition is precisely when an edit we
+      // HELD (see prefsCommit) can finally be written: replay any dirty fields
+      // the moment the namespace is durably served. prefsReplayDirty is a no-op
+      // when nothing is held or the scope is not yet served.
+      prefsReplayDirty()
+      // The FIRST served section is also the first chance to see a document the
+      // buggy build wrote (before that there is nothing to read), so the legacy
+      // repair runs here too — and again on any later section that has not been
+      // examined yet. Whatever it queues is replayed below.
+      prefsMigrateLegacy(snap.value)
+      prefsReplayDirty()
+      prefsEmit()
+    }
+    const prefsBindScope = (acquired) => {
+      const scope = acquired.scope
+      prefsScope = scope
+      prefsScopeKind = acquired.kind
+      prefsScopeNs = acquired.ns
+      const initial = prefsSnapshotOf(scope)
+      if (initial) dbg('bound', acquired.kind, 'ns=', acquired.ns, '; initial status=', initial.status, 'writable=', initial.writable, 'mode=', initial.mode, 'valueKeys=', initial.value ? Object.keys(initial.value).length : 0)
+      if (initial && initial.status === 'ready' && initial.value !== undefined) {
+        prefsFieldValue = prefsResolveSection(initial.value)
+      }
+      /* The subscription disposer is RETAINED here (the single-transport version
+         dropped it): a ConfigForm is a shared, provider-owned controller, so the
+         run's teardown must remove this listener instead of leaking it into the
+         next run — see the prefs ctx.effect below. */
+      if (typeof scope.subscribe === 'function') {
+        try {
+          const unsubscribe = scope.subscribe(() => prefsOnScopeChange(scope))
+          if (typeof unsubscribe === 'function') prefsUnsubscribe = unsubscribe
+        } catch (e) { dbg('subscribe threw', e && e.message) }
+      }
+      // Catch up: an edit made before the scope settled must still persist. Replay
+      // only genuinely user-changed fields (those prefsSet recorded as dirty) that
+      // now differ from a freshly-fetched, durably-served host section.
+      prefsReplayDirty()
+      // Then repair a section the buggy build wrote with the pre-migration field
+      // spelling, and re-run the catch-up for whatever that migration queued.
+      prefsMigrateLegacy(initial && initial.value)
+      prefsReplayDirty()
+      // Safety net for a transport bound before the Host served it (no-op when
+      // the section was ready already).
+      prefsStartSettleWatch(0)
+    }
+    /* Bounded settle watch for a transport that was bound before the Host served
+       it. The subscription is normally the cue — the shared describe mirror
+       re-derives every form on a reload and the store notifies on a snapshot
+       change — but a mirror that answers WITHOUT replacing the bound form's
+       snapshot (or that only ever serves a different entry spelling) would leave
+       this page load on schema defaults forever. This is the bounded safety net
+       the legacy generation had as its 250 ms binder poll: it re-checks a limited
+       number of times, moves to a newly served candidate spelling when one
+       appears, and stops the moment the bound snapshot is ready. */
+    const PREFS_SETTLE_LIMIT = 20 // ~20 * 500ms = up to ~10s after the bind
+    const prefsStartSettleWatch = (attempt) => {
+      if (prefsScope === null) return
+      /* A re-bind or a re-selection can start a new chain while an earlier one
+         is still pending; drop the old timer first so exactly one chain runs.
+         The passes are idempotent, but duplicate chains duplicate logs and
+         duplicate snapshot work. Clearing an already-fired handle is harmless. */
+      if (prefsSettleTimer !== null && typeof clearTimeout === 'function') clearTimeout(prefsSettleTimer)
+      prefsSettleTimer = null
+      const snap = prefsSnapshotOf(prefsScope)
+      if (snap !== null && snap.status === 'ready') {
+        /* The form is served but its store never emitted (or the value arrived
+           between acquisition and subscription). Run the same passes the
+           subscription would have run — adopt, replay, migrate, settle — unless
+           the bind already did them, then stop watching. */
+        if (prefsFieldValue === null || prefsDirty.size > 0) prefsOnScopeChange(prefsScope)
+        return
+      }
+      if (attempt >= PREFS_SETTLE_LIMIT) {
+        /* Give up loudly, once. This is the page load that will lose the user's
+           switches on the next reload, and the line below says which side is at
+           fault: boundNs/status describe the client's binding, hostServes lists
+           what the host actually serves (our entry id missing from it means the
+           host half exported no Config — see index.js). */
+        const finalSnap = prefsSnapshotOf(prefsScope)
+        dbg('settle watch gave up after', attempt, 'attempts; preferences stay page-local. boundNs=', prefsScopeNs, 'status=', finalSnap === null ? null : finalSnap.status, 'mode=', finalSnap === null ? null : finalSnap.mode, 'hostServes=', prefsServedNamespaces())
+        return
+      }
+      const ready = prefsFindReadyForm()
+      if (ready !== null && ready.ns !== prefsScopeNs) {
+        dbg('settle watch re-selecting settings entry', prefsScopeNs, '->', ready.ns)
+        prefsReleaseSubscription()
+        prefsScope = null
+        prefsScopeKind = null
+        prefsScopeNs = null
+        prefsBindScope(ready)
+        prefsEmit()
+        return
+      }
+      if (typeof setTimeout !== 'function') return
+      prefsSettleTimer = setTimeout(() => prefsStartSettleWatch(attempt + 1), 500)
+    }
+    /* One-shot boot report, logged ONLY when the store did not end up in the
+       healthy state (a served, settled, writable host section with nothing held).
+       "The switches reset on reload" has several causes that look identical from
+       the outside — the entry spelling is wrong, the mirror never answered, the
+       page is memory-backed, or an edit never reached the document — and each one
+       is a property of THIS machine's install. When everything is fine this says
+       nothing at all; when it is not, one line names the cause instead of leaving
+       it to guesswork. */
+    const prefsReportBoot = () => {
+      const snap = prefsSnapshotOf(prefsScope)
+      // Health is the same predicate the write gate uses — `mode` is absent on
+      // 0.2.1-rc.2+, so requiring mode:'host' here would print a boot report on
+      // a perfectly working page (that is exactly the `mode= undefined` line
+      // this report itself used to emit).
+      const healthy = prefsDurablyServed(snap) && prefsDirty.size === 0
+      if (healthy) return
+      dbg('boot report (preferences did NOT reach a durable section):',
+        'boundNs=', prefsScopeNs, 'kind=', prefsScopeKind,
+        'status=', snap === null ? null : snap.status,
+        'mode=', snap === null ? null : snap.mode,
+        'writable=', snap === null ? null : snap.writable,
+        'valueKeys=', snap && snap.value ? Object.keys(snap.value).length : 0,
+        'dirty=', Array.from(prefsDirty),
+        'panelMounted=', panelMounted,
+        'hostServes=', prefsServedNamespaces(),
+        'candidates=', PREFS_ENTRY_CANDIDATES)
+    }
+    /* DIAG-ROUND5 (a host-vs-store value comparison printed on every load) was
+       removed here: its cause was confirmed and fixed by the durable
+       configForms transport, and dbg() is an unconditional console.warn, so the
+       probe had become pure console noise on healthy pages. */
+    let prefsBootReportTimer = null
+    if (typeof setTimeout === 'function') {
+      // After the mirror has had a fair chance to answer (the settle watch's own
+      // budget), state the outcome once whether or not it worked. Tracked so the
+      // dispose effect below can revoke it: after a teardown prefsScope is null,
+      // which reads as "unhealthy" and would print a misleading boot report for
+      // a page that is simply gone.
+      prefsBootReportTimer = setTimeout(prefsReportBoot, PREFS_SETTLE_LIMIT * 500 + 500)
+    }
+    /* Repeatedly try to obtain a settings transport until one is servable. DSH
+       web mounts plugin rows concurrently, so the settings service (and its
+       describe mirror) can legitimately settle AFTER this theme's apply() runs;
+       without this retry a single synchronous attempt that raced would leave
+       prefsScope null forever and every subsequent toggle would silently stay
+       page-local — the exact "works now, gone on refresh" symptom. */
+    const rebindPrefs = (attempt) => {
+      if (prefsScope !== null) return
+      if (attempt > 40) { dbg('gave up binding a settings transport after retries; staying in-memory', 'hostServes=', prefsServedNamespaces()); return }
+      let acquired = null
+      try { acquired = acquirePrefsScope() } catch (e) { dbg('acquisition threw', e && e.message); acquired = null }
+      if (acquired === null) {
+        if (typeof setTimeout === 'function') {
+          if (attempt % 8 === 0) dbg('waiting for a settings transport (attempt', attempt, ')')
+          prefsBindTimer = setTimeout(() => rebindPrefs(attempt + 1), 250)
+        }
+        return
+      }
+      try {
+        prefsBindScope(acquired)
+      } catch (e) {
+        // A throw in the middle of a bind leaves nothing usable behind: release
+        // the slot and keep retrying instead of pretending a broken transport is
+        // bound.
+        prefsScope = null
+        prefsScopeKind = null
+        prefsScopeNs = null
+        dbg('bind failed', e && e.message)
+        if (typeof setTimeout === 'function') prefsBindTimer = setTimeout(() => rebindPrefs(attempt + 1), 250)
+      }
+    }
+    // Kick off the (re)trying transport acquisition.
+    rebindPrefs(0)
+    // Dispose on run teardown (mirrors ctx.effect owned resources). One effect
+    // owns the whole store — the earlier pair was a strict duplicate — and it
+    // also releases the transport subscription: a ConfigForm is shared and
+    // provider-owned, so leaving our listener behind would leak it into the
+    // next run of this plugin in the same page.
+    ctx.effect(() => () => {
+      prefsDisposed = true
+      prefsListeners.length = 0
+      prefsReleaseSubscription()
+      prefsScope = null
+      prefsScopeKind = null
+      prefsScopeNs = null
+      prefsFieldValue = null
+      if (prefsBindTimer !== null && typeof clearTimeout === 'function') clearTimeout(prefsBindTimer)
+      prefsBindTimer = null
+      if (prefsRetryTimer !== null && typeof clearTimeout === 'function') clearTimeout(prefsRetryTimer)
+      prefsRetryTimer = null
+      if (prefsSettleTimer !== null && typeof clearTimeout === 'function') clearTimeout(prefsSettleTimer)
+      prefsSettleTimer = null
+      if (prefsBootReportTimer !== null && typeof clearTimeout === 'function') clearTimeout(prefsBootReportTimer)
+      prefsBootReportTimer = null
+    })
+
+    const RADIUS_KEY = 'dsh-theme-endfield-radius'
+    const ENABLED_KEY = 'dsh-theme-endfield-enabled'
+    const isEnabled = () => prefsGet(ENABLED_KEY) !== '0'
+    const GLASS_KEY = 'dsh-theme-endfield-glass'
+    const GLASS_OPTIONS = ['off', 'subtle', 'standard', 'strong']
+    const readGlass = () => {
+      const value = prefsGet(GLASS_KEY)
+      return GLASS_OPTIONS.includes(value) ? value : 'off'
+    }
+    const syncGlass = () => {
+      if (typeof document === 'undefined' || document.body === null) return
+      const value = readGlass()
+      if (isEnabled() && value !== 'off') document.body.setAttribute?.('data-endfield-glass', value)
+      else document.body.removeAttribute?.('data-endfield-glass')
+    }
+    const syncRadiusMode = () => {
+      // The bundle can run before <body> exists; a classList touch on null would
+      // throw and kill the whole install. syncPaletteClass guards the same way.
+      if (typeof document === 'undefined' || document.body === null) return
+      const mode = prefsGet(RADIUS_KEY) || 'square'
+      if (mode === 'round') document.body.classList.add('theme-endfield-round')
+      else document.body.classList.remove('theme-endfield-round')
+    }
+
+    /* ---------- accent palette: 谷地黄 (default) / 武陵青 / 重燃赤 / 浸蓝 / 基石蓝 ----------
+       The palette is ONE class on <body>; the stylesheet defines all five
+       variable sets, so switching is a class flip with no restyling work here.
+       Because the app applies its theme tokens as inline body styles and this
+       theme's token overrides are var(--edge-accent) references, those tokens
+       re-resolve on the same flip — no JS repaint, no theme.overrideTokens()
+       re-registration.
+
+       'valley' (谷地黄, signal yellow) is the DEFAULT, so an unset field and any
+       unrecognised value both mean yellow. Only the exact literals 'wuling' /
+       'ember' / 'abyss' / 'foundation' select the others, which keeps a corrupt
+       stored value (schema rejects / outside the fallback) from silently changing
+       the shipped look.
+
+       The map is the single place that knows a palette's class name. Everything
+       downstream asks activePalette() instead of testing one class by name, so a
+       palette is one CSS block plus one entry here — and no consumer can keep
+       quietly reporting "not wuling" for a palette it has never heard of.
+       (That was the shape of the bug this refactor removes: the contour canvas
+       used to ask isWulingPalette(), which would have painted a new palette with
+       the YELLOW stroke and looked like the feature breaking on switch.)
+
+       The one surface a class cannot reach is the contour canvas, which is painted
+       by JS — hence syncPalette() redraws it after a flip. */
+    const PALETTE_KEY = 'dsh-theme-endfield-palette'
+    const PALETTE_CLASSES = {
+      wuling: 'theme-endfield-wuling',
+      ember: 'theme-endfield-ember',
+      abyss: 'theme-endfield-abyss',
+      foundation: 'theme-endfield-foundation',
+    }
+    /* Order is the shipped order, not a set: the settings row lists these as the
+       options of its <select>, so this array is simultaneously the allow-list for
+       a stored value and the order the user reads. The reading order is
+       deliberate — default (warm), cool, hot, deep, ice. */
+    const PALETTES = ['valley', 'wuling', 'ember', 'abyss', 'foundation']
+    const readPalette = () => {
+      const stored = prefsGet(PALETTE_KEY)
+      return PALETTES.indexOf(stored) === -1 ? 'valley' : stored
+    }
+    /* Read from the DOM, not from storage: the canvas must match what is actually
+       on screen. While the theme is switched off every class is absent, so the
+       sheet keeps its default palette instead of following an ignored preference. */
+    const activePalette = () => {
+      if (typeof document === 'undefined' || document.body === null) return 'valley'
+      const list = document.body.classList
+      for (let i = 0; i < PALETTES.length; i++) {
+        const cls = PALETTE_CLASSES[PALETTES[i]]
+        if (cls !== undefined && list.contains(cls)) return PALETTES[i]
+      }
+      return 'valley'
+    }
+    /* No nextPalette() any more: the settings row is a <select>, so "which one do
+       I get" is answered by the option the user picked rather than by arithmetic
+       over this array. The order above still matters — it is the option order. */
+    const syncPaletteClass = () => {
+      if (typeof document === 'undefined' || document.body === null) return
+      const wanted = readPalette()
+      for (const name of PALETTES) {
+        const cls = PALETTE_CLASSES[name]
+        if (cls === undefined) continue
+        // The class only applies while the theme owns the page; unmount() drops it.
+        if (isEnabled() && wanted === name) document.body.classList.add(cls)
+        else document.body.classList.remove(cls)
+      }
+    }
+
+    /* ---------- background ENDFIELD watermark (settings-toggleable) ----------
+       Two independent switches:
+         WATERMARK_KEY  — the watermark itself (default ON), shown on the hero page.
+         WATERMARK_PERSIST_KEY — "keep showing it off the hero page" (default OFF),
+           which also paints it on an active conversation / settings / any other page.
+       On the hero page the mark is centred on the headline. Off the hero page there
+       is no headline to follow, so it is centred in the conversation column instead
+       and mounted INSIDE that column rather than on <body>: a fixed body child
+       paints above the message text (it has no z-index competitor to lose to),
+       which would wash out what the user is reading. See mountPointFor().
+
+       Both placements must stay strictly BEHIND the app's own chrome. That is a
+       z-index question in the hero case and it is genuinely subtle -- see the long
+       note on s.zIndex in styleWatermark(); it is locked down by
+       test/watermark-stacking.test.js, which compares real screenshots because a
+       pointer-events:none layer cannot be hit-tested. */
+    const WATERMARK_KEY = 'dsh-theme-endfield-watermark'
+    const WATERMARK_PERSIST_KEY = 'dsh-theme-endfield-watermark-persist'
+    const isWatermarkOn = () => prefsGet(WATERMARK_KEY) !== '0'
+    // Default OFF: the hero-only behaviour stays the shipped default.
+    const isWatermarkPersistOn = () => prefsGet(WATERMARK_PERSIST_KEY) === '1'
+    /* Hash-free selectors only. DSH 0.1.2-rc.1 rebuilt its CSS modules and every
+       hex hash changed (0/33 of the old pinned hashes survive), so anything of the
+       form [class*='pXSMma_root'] dies silently on upgrade. The stable hooks are
+       the semantic SUFFIX of the module class plus structural attributes:
+         data-phase is rendered ONLY on ConversationRoot (settling|hero|active) and
+         a status dot, and only ConversationRoot's class ends in '_root', so
+         [class$='_root'][data-phase=…] names the conversation column exactly. */
+    const isHeroVisible = () => {
+      if (typeof document === 'undefined') return false
+      const hero = document.querySelector('[class$="_root"][data-phase="hero"]')
+      if (!hero) return false
+      const r = hero.getBoundingClientRect()
+      return r.width > 0 && r.height > 0
+    }
+    /** The visible conversation column — the persist-mode anchor and mount parent. */
+    const findConversationRoot = () => {
+      if (typeof document === 'undefined') return null
+      const all = document.querySelectorAll('[class$="_root"][data-phase]')
+      for (const el of all) {
+        const r = el.getBoundingClientRect()
+        if (r.width > 0 && r.height > 0) return el
+      }
+      return null
+    }
+    const findVisibleHeadline = () => {
+      if (typeof document === 'undefined') return null
+      /* DSH 0.2 renamed the hero headline export from '*_headlineText' to
+         '*_headline' (HeroShell.module.css: "Hqq-bq_headline"); in the 0.2
+         app.asar 'headlineText' occurs 0 times across all @deepseek-ai
+         packages. Match both spellings so 0.1.2-rc.1-era builds keep working.
+         Verified against 0.2.0-rc.2: hits only Hqq-bq_headline, never
+         Hqq-bq_root/_stack/_titleGroup/_previewBadge, Dc7zOa_* or RlGAzG_*. */
+      const all = document.querySelectorAll('[class$="_headline"], [class$="_headlineText"]')
+      for (const h of all) {
+        const r = h.getBoundingClientRect()
+        if (r.width > 0 && r.height > 0) return h
+      }
+      return null
+    }
+    let watermarkEl = null
+    let watermarkRaf = null
+    let watermarkHost = null
+    /* Where the mark belongs for the current page, and how it must stack there:
+         hero    -> <body>, above the (empty) hero backdrop, following the headline.
+         persist -> inside the conversation column, BEHIND the message text.
+       Returning the parent alongside the mode keeps the two decisions in one place,
+       so remount happens exactly when either the parent or the stacking changes. */
+    const mountPointFor = () => {
+      if (isHeroVisible()) return { mode: 'hero', parent: document.body }
+      const conv = findConversationRoot()
+      if (conv !== null) return { mode: 'persist', parent: conv }
+      // No conversation column on screen (e.g. a full-page settings view). A body
+      // child at z-index:-1 paints BELOW the body/frame's own opaque backgrounds
+      // there and never shows, so prefer the app FRAME: while the mark is mounted
+      // in it the stylesheet gives the frame isolation:isolate (the same pair of
+      // properties the conversation column gets above), so -1 stays above the
+      // frame background and strictly below the page content. body is only the
+      // last resort for a page that has no frame at all. findAppFrame is declared
+      // further down but only ever called from here at runtime, never during the
+      // synchronous apply pass.
+      const frame = findAppFrame()
+      return { mode: 'persist', parent: frame !== null ? frame : document.body }
+    }
+    /* Park the hero mark where it cannot be seen. Used when the headline anchor
+       is missing or measured zero (see positionWatermark) — issue #29's guard
+       against the "wordmark plastered on the bottom edge" failure shape. */
+    const hideWatermarkOffScreen = () => {
+      const s = watermarkEl.style
+      if (s.top !== '-9999px') s.top = '-9999px'
+      if (s.transform !== '') s.transform = ''
+    }
+    const positionWatermark = () => {
+      if (!watermarkEl) return
+      if (watermarkEl.getAttribute('data-endfield-watermark') === 'persist') {
+        // Centred in its own positioned parent — no per-frame measurement needed.
+        return
+      }
+      const headline = findVisibleHeadline()
+      /* No headline (host renamed the class again, transient mount) or a zero
+         box: park the mark off-screen instead of leaving `top` empty. In hero
+         mode styleWatermark() deliberately does not set `top`, and a fixed
+         element with no top falls back to its static position — as <body>'s
+         last child that is the BOTTOM EDGE of the viewport, the exact failure
+         shape of issue #29 on DSH 0.2 where '*_headlineText' matched nothing.
+         Failing closed (hidden) is always recoverable on the next sync; a mark
+         smeared across the screen edge is a visible bug every time. */
+      if (!headline) { hideWatermarkOffScreen(); return }
+      const r = headline.getBoundingClientRect()
+      if (r.width === 0 || r.height === 0) { hideWatermarkOffScreen(); return }
+      const cy = r.top + r.height / 2
+      const cx = r.left + r.width / 2
+      const vw = (typeof window !== 'undefined' && window.innerWidth) || (typeof document !== 'undefined' ? document.documentElement.clientWidth : 0)
+      const top = (cy - 55) + 'px'
+      const tx = 'translateX(' + (cx - vw / 2) + 'px)'
+      // Only write when the value actually changed, so a stable layout costs nothing.
+      if (watermarkEl.style.top !== top) watermarkEl.style.top = top
+      if (watermarkEl.style.transform !== tx) watermarkEl.style.transform = tx
+    }
+    const watermarkRafLoop = () => {
+      // Only the hero placement is measured per frame; persist mode is pure CSS, so
+      // the loop must stop when the mode changes rather than spin for nothing.
+      if (!watermarkEl || watermarkEl.getAttribute('data-endfield-watermark') !== 'hero') {
+        watermarkRaf = null
+        return
+      }
+      positionWatermark()
+      watermarkRaf = (typeof requestAnimationFrame === 'function') ? requestAnimationFrame(watermarkRafLoop) : null
+    }
+    const styleWatermark = (el, mode) => {
+      const s = el.style
+      s.display = 'flex'
+      s.alignItems = 'center'
+      s.justifyContent = 'center'
+      s.pointerEvents = 'none'
+      s.fontWeight = '900'
+      s.letterSpacing = '0.1em'
+      s.color = 'var(--dsw-alias-label-primary)'
+      s.textTransform = 'uppercase'
+      s.userSelect = 'none'
+      /* The theme's own face, via its own variable. It used to read
+         --dsw-font-family directly, which now points at the APP's stack (the
+         theme no longer overrides that token) — so reading it here would silently
+         un-style the wordmark. --edge-font is body-scoped and falls back to the
+         same stack, so this element is themed with or without the token. */
+      s.fontFamily = 'var(--edge-font)'
+      /* Strength comes from a CSS variable, never a literal number, so the two
+         colour schemes can carry DIFFERENT alphas (defined in the stylesheet) and
+         a scheme flip simply re-resolves the variable — no observer, no repaint
+         logic here. An inline numeric opacity would also outrank the stylesheet,
+         which is exactly what made this value unthemeable before. */
+      s.opacity = 'var(--edge-wm-alpha)'
+      if (mode === 'hero') {
+        s.position = 'fixed'
+        s.left = '0'
+        s.right = '0'
+        s.top = ''
+        s.bottom = ''
+        s.height = '110px'
+        /* z-index 0, NOT 1 — this is the fix for the wordmark painting on top of
+           the app's own popovers, and the cause was a z-index TIE:
+             the hero composer wrapper ('*_composerHero') is position:relative +
+             z-index:1, so it IS a stacking context and the model-select menu's
+             z-index:20 is trapped inside it; that 20 never competes at body level.
+           The mark used to be z-index:1 too — the same level as composerHero in
+           the root stacking context — and ties are broken by DOM order. Appended
+           to <body> last, the mark won every tie and painted over the whole
+           composer subtree, dropdown included (measured: 12027 changed pixels
+           inside the opaque menu box, matching 11002 px found in a real capture).
+           At 0 it loses to composerHero (1), the tabs (1) and the composer seat
+           (7), yet still paints ABOVE the app frame's own opaque bg-base: the
+           frame is position:relative with z-index:auto, so it creates no stacking
+           context, both boxes paint in the same step, and the mark is still the
+           later sibling. Verified by test/watermark-stacking.test.js. */
+        s.zIndex = '0'
+        /* The size travels with the per-palette word (see --edge-wordmark-size):
+           a longer mark at this size would clip at the frame edge. The fallback
+           is the shipped 9.5vw so the mark still sizes itself with the theme
+           stylesheet detached. */
+        s.fontSize = 'var(--edge-wordmark-size, 9.5vw)'
+        s.transform = ''
+      } else {
+        // Fill the conversation column and sit behind its content. z-index:-1 paints
+        // below in-flow text but still above the column's own background, which is
+        // why the column is given `isolation: isolate` in the stylesheet: without a
+        // stacking context there, -1 would slide behind that background and vanish.
+        s.position = 'absolute'
+        s.left = '0'
+        s.right = '0'
+        s.top = '0'
+        s.bottom = '0'
+        s.height = ''
+        s.zIndex = '-1'
+        /* The size travels with the per-palette word (see --edge-wordmark-size):
+           a longer mark at this size would clip at the frame edge. The fallback
+           is the shipped 9.5vw so the mark still sizes itself with the theme
+           stylesheet detached. */
+        s.fontSize = 'var(--edge-wordmark-size, 9.5vw)'
+        s.transform = ''
+      }
+    }
+    const syncWatermarkVisibility = () => {
+      /* Streaming fast path. A mounted persist-mode mark is still correctly
+         placed while (a) the switches that could turn it off are unchanged,
+         (b) no hero root exists in the document and (c) its host is still
+         attached — all three decidable WITHOUT a single getBoundingClientRect.
+         The observer fires on every body mutation batch, so during token
+         streaming this used to run the full mountPointFor() below (several
+         querySelector(All) + rect reads = one forced layout) per frame. Any
+         check failing here falls through to the full decision, so every real
+         transition — theme off, hero appearing, host detached, persist flipped
+         off — is still caught on the same batch. */
+      if (watermarkEl !== null && watermarkHost !== null && watermarkHost.isConnected
+        && typeof document !== 'undefined'
+        && watermarkEl.getAttribute('data-endfield-watermark') === 'persist'
+        && isEnabled() && isWatermarkOn() && isWatermarkPersistOn()
+        && document.querySelector('[class$="_root"][data-phase="hero"]') === null) return
+      const on = isEnabled() && isWatermarkOn()
+      const target = on ? mountPointFor() : null
+      // Off the hero page the mark only survives when the persist switch is on.
+      // parent can be null during very early boot (no <body> yet) — never mount.
+      const shouldShow = target !== null && target.parent !== null
+        && (target.mode === 'hero' || isWatermarkPersistOn())
+      if (shouldShow && watermarkEl) {
+        // A page change can flip the mode or move the parent — restyle/reparent in place.
+        if (watermarkEl.getAttribute('data-endfield-watermark') !== target.mode) {
+          watermarkEl.setAttribute('data-endfield-watermark', target.mode)
+          styleWatermark(watermarkEl, target.mode)
+        }
+        if (watermarkHost !== target.parent) {
+          target.parent.appendChild(watermarkEl)
+          watermarkHost = target.parent
+        }
+      } else if (shouldShow && !watermarkEl) {
+        const el = document.createElement('div')
+        el.setAttribute('data-endfield-watermark', target.mode)
+        /* Translation-proofing. The wordmark is a brand name that must never be
+           rewritten by Chrome/Edge "translate this page", a Google Translate widget
+           or a translator extension.
+           The real defence is structural: the glyphs come from CSS `content` on a
+           ::before (see the stylesheet), so there is NO DOM text node to translate —
+           text-walking translators cannot see it at all. The attributes below are the
+           declarative belt-and-braces for anything that inspects the element itself:
+             translate="no"   — the HTML5 opt-out honoured by Chrome/Edge translate
+             class notranslate — Google Translate's own opt-out hook
+             lang="en"        — stops "this looks like Chinese page text" heuristics
+           aria-hidden keeps a purely decorative mark out of the accessibility tree. */
+        el.setAttribute('translate', 'no')
+        el.setAttribute('lang', 'en')
+        el.setAttribute('aria-hidden', 'true')
+        el.className = 'notranslate'
+        styleWatermark(el, target.mode)
+        target.parent.appendChild(el)
+        watermarkEl = el
+        watermarkHost = target.parent
+      } else if (!shouldShow && watermarkEl) {
+        if (watermarkEl.parentNode) watermarkEl.parentNode.removeChild(watermarkEl)
+        watermarkEl = null
+        watermarkHost = null
+      }
+      // While visible, follow the headline every frame (page switches, sidebar
+      // width changes, animations) — no reliance on observer timing. The persist
+      // placement is pure CSS, so it needs no frame loop.
+      const needsLoop = watermarkEl !== null && watermarkEl.getAttribute('data-endfield-watermark') === 'hero'
+      if (needsLoop && !watermarkRaf && typeof requestAnimationFrame === 'function') {
+        watermarkRaf = requestAnimationFrame(watermarkRafLoop)
+      } else if (!needsLoop && watermarkRaf !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(watermarkRaf)
+        watermarkRaf = null
+      }
+    }
+    const onWatermarkResize = () => { if (watermarkEl) positionWatermark() }
+    let contourScrollHook = () => {}
+    let contourScrollEndHook = () => {}
+    const onContourScrollEvent = () => { contourScrollHook() }
+    const onContourScrollEndEvent = () => { contourScrollEndHook() }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', onWatermarkResize)
+      window.addEventListener('scroll', onContourScrollEvent, true)
+      window.addEventListener('scrollend', onContourScrollEndEvent, true)
+    }
+    let watermarkObserver = null
+    /* Assigned to syncContour once that is defined below. Declared here as a real
+       mutable binding rather than referenced directly, because a `const` declared
+       later is in its temporal dead zone during apply() — and `typeof` does NOT
+       protect against a TDZ ReferenceError the way it does for an undeclared name. */
+    let contourSyncHook = () => {}
+    /* The bundle can be evaluated before <body> exists. The old code created the observer
+       only when body was already there and never retried, so an early-boot apply
+       left the watermark and the contour sheet without their (re)attach channel
+       for good. Deferred install instead, and right after installing, catch up on
+       everything the observer missed while it did not exist yet. */
+    const installWatermarkObserver = () => {
+      if (watermarkObserver !== null) return
+      if (typeof MutationObserver === 'undefined' || typeof document === 'undefined' || document.body === null) return
+      watermarkObserver = new MutationObserver(() => {
+        syncWatermarkVisibility()
+        // The app frame does not exist during early boot and is replaced on some
+        // route changes, so the layer has to be able to (re)attach later. This
+        // fires on every DOM change on the page, including every streaming token,
+        // so the hook's first act is an O(1) "still attached?" check.
+        contourSyncHook()
+      })
+      watermarkObserver.observe(document.body, { childList: true, subtree: true })
+    }
+    const watermarkObserverLate = () => {
+      installWatermarkObserver()
+      if (watermarkObserver === null) return
+      syncWatermarkVisibility()
+      contourSyncHook()
+    }
+    if (typeof document !== 'undefined' && document.body !== null) installWatermarkObserver()
+    else if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('DOMContentLoaded', watermarkObserverLate, { once: true })
+    }
+
+    /* ---------- contour (topographic) background ------------------------------
+       A signal-yellow topographic sheet behind the whole app, in the style of the
+       supplied reference: nested closed loops forming irregular "islands", thin
+       even strokes, organic spacing.
+
+       Two independent switches, each a no-op when off:
+         CONTOUR_KEY        the layer itself (default OFF — it is decoration).
+         CONTOUR_ANIM_KEY   the field slowly morphs (islands breathe/drift).
+
+       HOW IT IS DRAWN. The lines are real iso-contours of a scalar field, not a
+       tiled bitmap or a hand-drawn path set, because the field is what makes the
+       animation coherent: morphing one field and re-extracting gives loops that
+       merge and split like terrain, which a translated texture cannot do.
+         field  = sum of gaussian bumps of mixed sign (peaks AND basins)
+         lines  = marching squares at ~20 evenly spaced levels
+         joins  = segments stitched into polylines via EDGE IDS
+       Stitching turns thousands of loose segments into ~85 continuous strokes, so
+       the whole sheet is drawn as one canvas path instead of thousands of moveTo
+       pairs.
+
+       WHERE IT IS MOUNTED, and why this specific parent. Measured from the app's
+       own CSS, three elements paint an OPAQUE --dsw-alias-bg-base over any
+       body-level layer: the app frame ([class$='_frame']), the conversation column
+       ([class$='_root'] inside the centre column) and the details column. A fixed
+       <body> child would therefore be invisible on every real page. The layer is
+       instead a child of the app FRAME, with those descendant fills neutralised to
+       transparent while the layer is mounted (the :has() guard makes all of it
+       vanish when off).
+       The frame is already position:relative and creates NO stacking context, so
+       an inset:0 z-index:0 child sits above the frame's own background and below
+       every positioned descendant. The sidebar keeps its own colour because in
+       this theme --dsw-specific-sidebar-fill and --dsw-alias-bg-base are the same
+       value, so making it transparent changes no pixel except letting the sheet
+       through.
+
+       DENSITY. Level and bump counts adapt to the viewport: a phone-width frame
+       draws fewer levels (wider line spacing) and fewer islands, because the
+       desktop-tuned constants squeezed into a narrow frame read as a tangled
+       pile. See the note on VIEWPORT-ADAPTIVE DENSITY below.
+
+       COST. One canvas, throttled, and completely idle when the switch is off:
+         static  one extraction, redrawn only on resize/scheme change;
+         animated ~24fps, measured in the verification renderer at 1440x900,
+                  step 10 (145x91 grid), 20 levels, 22 bumps:
+                    naive per-point evaluation  8.30 ms/frame
+                    bounded scatter (used here) 4.40 ms/frame  -> 1.9x faster
+                  Bounded scatter is the reason this is affordable: a gaussian is
+                  numerically dead past ~2.6 sigma, so each bump writes only the
+                  cells inside its own bounding box instead of every bump being
+                  evaluated at every grid point. */
+    const CONTOUR_KEY = 'dsh-theme-endfield-contour'
+    const CONTOUR_ANIM_KEY = 'dsh-theme-endfield-contour-anim'
+    const CONTOUR_FPS_KEY = 'dsh-theme-endfield-contour-fps'
+    const CONTOUR_SPEED_KEY = 'dsh-theme-endfield-contour-speed'
+    const CONTOUR_SCROLL_PAUSE_KEY = 'dsh-theme-endfield-contour-scroll-pause'
+    const CONTOUR_TRAIL_KEY = 'dsh-theme-endfield-contour-trail'
+    const CONTOUR_FPS_OPTIONS = [24, 60, 120]
+    const CONTOUR_SPEED_OPTIONS = [1, 2, 4]
+    const CONTOUR_PHASE_STEP = 1 / 150
+    // Default OFF (=== '1'): a background pattern must be opt-in.
+    const isContourOn = () => prefsGet(CONTOUR_KEY) === '1'
+    // Defaults ON, so enabling the layer shows the effect at once; it is
+    // meaningless while the layer itself is off.
+    const isContourAnimOn = () => prefsGet(CONTOUR_ANIM_KEY) !== '0'
+    const readContourFps = () => {
+      const fps = Number(prefsGet(CONTOUR_FPS_KEY))
+      return CONTOUR_FPS_OPTIONS.includes(fps) ? fps : 24
+    }
+    const readContourSpeed = () => {
+      const speed = Number(prefsGet(CONTOUR_SPEED_KEY))
+      return CONTOUR_SPEED_OPTIONS.includes(speed) ? speed : 2
+    }
+    const isContourScrollPauseOn = () => prefsGet(CONTOUR_SCROLL_PAUSE_KEY) !== '0'
+    const isContourTrailOn = () => prefsGet(CONTOUR_TRAIL_KEY) === '1'
+
+    /* Optional pointer deformation, adapted from the Endfield Glass plugin.
+       Only the latest mouse position is consumed by each existing contour frame:
+       no second rAF, no pointer-handler layout reads, no persistent coordinates.
+       Head and tail quotas are fixed before age decay, so expiring an old point
+       cannot brighten surviving points. The history is bounded at 24 samples. */
+    const createContourTrail = () => {
+      const points = []
+      const prune = (now) => {
+        while (points.length && now - points[0].t > 2700) points.shift()
+      }
+      return {
+        clear() { points.length = 0 },
+        view(now) { prune(now); return points },
+        push(x, y, time, now) {
+          if (![x, y, now].every(Number.isFinite) || now < 0) return false
+          prune(now)
+          // Some browsers use epoch timestamps. Use the reception clock for
+          // those, but keep a trustworthy event's real age after a busy frame.
+          const t = Number.isFinite(time) && time >= 0 && time < 1e12 && time <= now + 4
+            ? Math.min(time, now) : now
+          if (now - t > 2700) return false
+          const last = points[points.length - 1]
+          if (last && (t - last.t < 8 || (x - last.x) ** 2 + (y - last.y) ** 2 < 4)) return false
+          if (points.length === 24) points.shift()
+          points.push({ x, y, t })
+          return true
+        },
+      }
+    }
+    const contourOverlayTrail = (field, points, now) => {
+      const { cols, rows, step, F } = field
+      // A smooth Gaussian is added AFTER the ambient smoothing/EMA. It never
+      // enters previous, so it responds immediately and leaves no temporal ghost.
+      // 28 CSS px approximates the original 26 px kernel after spatial smoothing.
+      const sigma = 28, radius = sigma * Math.sqrt(2 * 6.76)
+      const inv = 1 / (2 * sigma * sigma)
+      for (let rank = 0; rank < points.length; rank++) {
+        const point = points[points.length - 1 - rank]
+        const age = now - point.t
+        if (age < 0 || age > 2700) continue
+        const quota = rank === 0 ? .9 : .6 * .2 * Math.pow(.8, rank - 1)
+        const amplitude = quota * Math.exp(-age / 900)
+        const i0 = Math.max(0, Math.floor((point.x - radius) / step))
+        const i1 = Math.min(cols - 1, Math.ceil((point.x + radius) / step))
+        const j0 = Math.max(0, Math.floor((point.y - radius) / step))
+        const j1 = Math.min(rows - 1, Math.ceil((point.y + radius) / step))
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+          const q = ((i * step - point.x) ** 2 + (j * step - point.y) ** 2) * inv
+          if (q >= 6.76) continue
+          const t = Math.max(0, (q - 4.8) / (6.76 - 4.8))
+          F[j * cols + i] += amplitude * Math.exp(-q) * (1 - t * t * (3 - 2 * t))
+        }
+      }
+    }
+
+    /* Deterministic PRNG (mulberry32), used with a PER-PAGE-LOAD seed.
+       Determinism is still required WITHIN one load: contourBuild() is re-run on
+       every resize, and if the bump layout were re-drawn from Math.random() each
+       time, dragging the window would reshuffle the whole landscape instead of
+       re-fitting it. So the seed is drawn once per load and reused for every
+       rebuild in that load.
+       It used to be a hardcoded constant, which made the "random" terrain the
+       SAME picture on every single visit -- measured: two independent page loads
+       produced 85 paths and 42497px of stroke, identical vertex for vertex. */
+    const contourRng = (seed) => {
+      let a = seed >>> 0
+      return () => {
+        a = (a + 0x6D2B79F5) >>> 0
+        let t = Math.imul(a ^ (a >>> 15), 1 | a)
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+      }
+    }
+    /* One seed per page load. crypto.getRandomValues() when available, else a
+       time/Math.random mix -- neither global is guaranteed in this sandbox, so both
+       are probed rather than assumed. Forced to a non-zero uint32 because
+       mulberry32 seeded with 0 is a legal but needlessly degenerate start. */
+    const contourSeed = (() => {
+      let s = 0
+      const c = (typeof crypto !== 'undefined' && crypto
+        && typeof crypto.getRandomValues === 'function') ? crypto : null
+      if (c !== null) {
+        try {
+          const buf = new Uint32Array(1)
+          c.getRandomValues(buf)
+          s = buf[0]
+        } catch (e) { s = 0 }
+      }
+      if (s === 0) {
+        const t = (typeof Date !== 'undefined' && typeof Date.now === 'function') ? Date.now() : 0
+        const r = (typeof Math !== 'undefined' && typeof Math.random === 'function') ? Math.random() : 0
+        s = ((t ^ Math.floor(r * 0xFFFFFFFF)) >>> 0)
+      }
+      return (s >>> 0) || 0x5eed4242
+    })()
+
+    let contourHost = null      // the frame element the layer is mounted in
+    let contourWrap = null      // positioned wrapper holding the canvas
+    let contourLineCv = null
+    let contourRaf = null
+    let contourRo = null        // ResizeObserver on the frame
+    let contourPaths = []       // stitched polylines
+    let contourGeom = null      // { w, h, cols, rows, step } of the current field
+    let contourField = null     // typed-array state, rebuilt only on resize
+    let contourLastField = -1   // timestamp of the last field extraction
+    let contourLastCost = 0     // measured cost of the last refresh (ms); ~0 while the worker paints
+    let contourPhase = 0
+    const contourTrail = createContourTrail()
+    let contourTrailPointer = null
+    let contourTrailListening = false
+    let contourTrailPainted = false
+    let contourMotionQuery = null
+    /* A DPR change (window moved between monitors, browser zoom) leaves the CSS
+       geometry untouched, so the ResizeObserver never fires and the sheet keeps
+       rasterizing at the old device ratio. The 'resolution' query fires exactly
+       when devicePixelRatio changes. */
+    let contourResolutionQuery = null
+    /* Last applied animation state. Declared HERE, above every function that touches
+       it, because contourTeardown() assigns it and is itself reachable from
+       unmount() — a `let` declared further down would still be in its temporal dead
+       zone at that point and throw a ReferenceError. */
+    let contourSwitchSig = ''
+    /* One-shot report for the failure mode that made issue #45 look like a dead
+       feature rather than a broken locator: a rendered shell, an enabled switch,
+       and no frame we can honestly mount into. Repeating it per mutation would
+       flood the console, so it fires at most once per page. */
+    let contourFrameWarned = false
+
+    const CONTOUR_STEP = 6      // balanced sampling/detail point for 1px contour strokes
+    const CONTOUR_LEVELS = 20
+    const CONTOUR_SPAN = 1.45   // levels span [-SPAN, +SPAN]
+    /* GRID-CELL CAP. Every pass of the sheet — evaluate, extract, and the draw
+       list — is linear in cols*rows, and cols*rows grows with the SQUARE of the
+       viewport. Past this cap the sampling step grows instead, which keeps the cost
+       of one sheet roughly constant in frame AREA. The cap is set so every ordinary
+       window keeps the shipped 6px grid byte-for-byte (1440x900 is 36k cells,
+       1920x1080 is 58k); only genuinely large canvases coarsen, and the spline still
+       rounds the coarser polyline at a 1px stroke. (The worker's backing-store
+       limit is a different axis — the canvas is frame-sized whatever the grid —
+       and is handled where frames are sent; see contourWorkerDprFor below.) */
+    const CONTOUR_MAX_CELLS = 60000
+    /* Bump radius floor, in grid samples. The radius was `(0.05..0.14) * min(w, h)`,
+       which ties the terrain's feature size to the frame's SHORTER side: in a short
+       (or very narrow) frame the gaussians shrink below the sampling step and the
+       field becomes ALIASED — adjacent samples jump across many levels, so marching
+       squares emits tightly nested rings with hairpin cusps that read as tangled,
+       piled-up lines instead of terrain. Reproduced at 1440x130 (at 1440x60 it
+       degenerates into bracket-shaped debris). Four samples per sigma is where the
+       crossings stop racing each other; at any ordinary window the relative term is
+       already far above this floor, so the shipped look is unchanged. */
+    const CONTOUR_MIN_BUMPSAMPLES = 4
+    /* Chaikin pass budget by extracted-vertex count. Each pass DOUBLES the point
+       count, so three passes hand the painter 8x the extracted vertices (measured
+       37,865 bezierCurveTo per sheet at 1440x900 from ~4.7k extracted). A sheet at or
+       under CONTOUR_SMOOTH_FULL keeps the shipped three passes, so ordinary windows
+       render exactly as before; a bigger sheet drops to two and then one, where the
+       clamped cubic below is still doing the rounding and a 1px stroke cannot show
+       the difference. */
+    const CONTOUR_SMOOTH_FULL = 8000
+    const CONTOUR_SMOOTH_LIMIT = 20000
+    /* Animation duty-cycle ceiling for the SYNCHRONOUS painter. When the worker is
+       driving the sheet, one refresh costs well under a millisecond and this clamp
+       never binds; when the canvas is large enough that the worker refuses it (or the
+       worker is unavailable) the draw runs on the main thread, and a sheet that costs
+       more than its nominal frame must give the thread back rather than queue another
+       update. The phase still advances by exactly one nominal step per UPDATE — never
+       by the elapsed wall-clock gap, which is what made the morph twitch — so a
+       loaded machine sees the same motion played back at a lower rate. */
+    const CONTOUR_DUTY = 0.5
+    /** Sampling step for a viewport: the shipped 6px grid, coarsened only when the
+     *  cell count would otherwise blow past CONTOUR_MAX_CELLS. */
+    const contourStepFor = (w, h) => {
+      let step = CONTOUR_STEP
+      const cells = (s) => (Math.ceil(w / s) + 1) * (Math.ceil(h / s) + 1)
+      while (step < 40 && cells(step) > CONTOUR_MAX_CELLS) step += 1
+      return step
+    }
+    /* DEVICE-RATIO BUDGET for the worker renderer. The worker rejects any frame
+       whose backing store would pass its 8M-pixel budget (src/contour/
+       contour-worker.js), and a canvas at the frame's full device size blows past
+       it on the common large/HiDPI viewports — 1080p@2x, 1440p@1.5x and 4K@1x are
+       all ~8.3M device pixels, so the first frame threw 'invalid frame', latched
+       the failure, and the advertised Worker/WebGL option never engaged for those
+       users at all. The sampling step cannot help: the canvas is the whole frame
+       at device resolution regardless of the grid. Scale the device ratio down to
+       the budget instead of dooming the off-main-thread renderer — the canvas
+       keeps its CSS size, and at these sizes the few percent of missing device
+       pixels are invisible at a 1px stroke. Below the budget the ratio passes
+       through unchanged, so every ordinary window is bit-identical. */
+    const CONTOUR_WORKER_PIXEL_BUDGET = 8000000
+    const contourWorkerDprFor = (w, h, dpr) => {
+      /* 99% of the budget: the worker rounds each axis to whole device pixels,
+         and the two roundings can push the product a fraction of a percent over. */
+      const budget = Math.sqrt((CONTOUR_WORKER_PIXEL_BUDGET * 0.99) / (w * h))
+      return budget < dpr ? Math.max(0.1, budget) : dpr
+    }
+    /* VIEWPORT-ADAPTIVE DENSITY. The shipped look was tuned on a desktop frame:
+       20 levels over the +/-1.45 span and 22 gaussian bumps. Those are per-AREA
+       constants, but the sheet is judged per-VIEWPORT -- a phone-width frame
+       squeezes the same 21 lines and 22 islands into a fraction of the width, so
+       the nested rings tighten until they read as a tangled pile (reproduced at
+       375x812: islands merge into stacked bullseyes across the whole sheet).
+
+       The lever is the level count: line spacing is span*2/LEVELS of field, which
+       scales the on-screen median gap directly. Below a 640px short side the
+       level count eases down toward 10 (the gap roughly doubles at the floor) and
+       the bump count eases toward 10 so islands stay separated instead of
+       stacking; at and above 640px both return the shipped values, so every
+       desktop window renders exactly as before. 640px is the boundary above which
+       phone widths (360-430) and narrow split panes no longer dominate the short
+       side; the 320px floor keeps the smallest usable frame a coherent picture.
+       contourBuildCandidate(), contourCoverageScore() and contourExtract() all
+       derive from these, so the layout validator judges a viewport against the
+       density that viewport will actually draw. */
+    const CONTOUR_DENSITY_ANCHOR = 640 // short side at/above which density is the shipped one
+    /* Block-bodied on purpose: the splice-style tests and the worker build pull
+       kernel functions out by brace balance, which a one-line arrow breaks. */
+    const contourMinSide = (w, h) => {
+      return Math.min(w, h)
+    }
+    /* 0 at the 320px floor, 1 at the 640px anchor, linear in between. */
+    const contourDensityT = (w, h) => {
+      return Math.max(0, Math.min(1,
+        (contourMinSide(w, h) - 320) / (CONTOUR_DENSITY_ANCHOR - 320)))
+    }
+    const contourLevelsFor = (w, h) => {
+      const t = contourDensityT(w, h)
+      return Math.max(6, Math.round(10 + t * (CONTOUR_LEVELS - 10)))
+    }
+    const contourBumpsFor = (w, h) => {
+      const t = contourDensityT(w, h)
+      return Math.max(6, Math.round(10 + t * (22 - 10)))
+    }
+    const contourFieldFps = () => readContourFps()
+    /* Speck rejection. Marching squares legitimately produces two kinds of debris
+       that read as "mysterious little dots" rather than terrain:
+
+         1. OFF-CANVAS SLIVERS. The grid is ceil(w/step)+1 by ceil(h/step)+1, so its
+            last row/column lands ON or BEYOND the canvas edge (measured at
+            1432x753: +8px horizontally, +7px vertically). Contours found out there
+            are clipped to a stub, or to nothing at all: of 85 paths, 33 held
+            vertices outside the canvas and 3 had ZERO visible length -- pure cost,
+            no pixels.
+         2. APEX RINGS. Within a couple of grid cells of a gaussian peak the
+            innermost level closes into a tiny circle. Measured: 4 closed rings with
+            a bounding box under 26x26, the smallest 11.8x15.1px.
+
+       Both are judged against the sheet's OWN scale, not an absolute guess. The
+       inter-line gap was measured over 7322 samples: median 21px, p25 13px. A ring
+       whose whole bounding box is under one line spacing cannot read as a nested
+       island -- there is no room for a neighbour inside it -- so it reads as a dot.
+       MIN_VISIBLE_LEN removes fragments too short to be a stroke; dropping
+       everything under 40px costs 0.223% of total ink length, so this is debris
+       removal, not thinning. */
+    const CONTOUR_MIN_LEN = 40      // px of on-canvas stroke; below this it is a speck
+    const CONTOUR_MIN_RING_BOX = 21 // px; one median line spacing
+    /* keep() judges the RAW stitched polyline, but contourRefresh(false) redraws it as
+       a smoothed curve (Chaikin corner-cutting followed by a clamped cubic spline),
+       which does not follow the raw polyline exactly: corner-cutting drops the
+       sharp extremes, so measured against the real output a path can land slightly
+       SHORTER or with a slightly smaller box than its raw form -- and a raw
+       measurement sitting just above a threshold can still draw a speck. Observed
+       exactly that: raw-clean runs still emitted a 35.1px stroke and 15.4x17.8 /
+       2.1x20.1 rings.
+       The thresholds are therefore applied with headroom, and the smoothing
+       shrinks a path by at most one half-segment at each end (segments average
+       7.8px), so ~1.35x on length and ~1.5x on ring box covers it with margin. */
+    const CONTOUR_KEEP_LEN = CONTOUR_MIN_LEN * 1.35
+    const CONTOUR_KEEP_RING = CONTOUR_MIN_RING_BOX * 1.5
+    /* Minimum level bands a coverage cell's field must sweep for that region to read
+       as terrain. Measured: at 1 the predicate passed cells that rendered 0.16-0.44%
+       ink (a level grazing one corner), so 1 is geometrically true but visually
+       blank. 3 is the smallest value that survived the sweep below without pushing
+       the re-roll loop to its attempt cap. */
+    const CONTOUR_MIN_CROSSINGS = 3
+    /* ...but a crossing COUNT is not ink. Three bands can all graze one corner of a
+       cell and leave it nearly empty, so the count alone does not certify the thing
+       the coverage test asserts (rendered ink per cell). That gap is what made
+       contour-specks flaky: on a CI rasterizer the thinnest accepted layouts measured
+       0.47% against the 0.6% line while the validator reported them sound.
+
+       So each region is ALSO scored by a cheap ink proxy: for every field quad inside
+       it, count the drawn levels that fall inside that quad's clamped corner range.
+       One such incidence means the isoline passes through that quad, i.e. roughly
+       `step` px of stroke, so summing them tracks the region's line length without
+       running marching squares or an extraction inside the validator.
+
+       Calibrated on 400 random layouts at 1406x756 and 1440x757 against the REAL
+       extracted stroke length per 8x5 region (striated at 8 substeps per segment):
+         ink proxy  47-52  ->  182-201px of stroke in the thinnest region
+         ink proxy      80  ->  ~310px
+         ink proxy      92  ->  ~437px   (median layout)
+       The floor below therefore lifts the guaranteed thinnest region from ~182px to
+       ~310px, which is the margin the pixel metric needed. Cost over 300 seeds: mean
+       attempts 3.97 -> 8.06, p95 24, and 2 of 300 loads reach the 32-attempt cap
+       (0.7%, against 0 at the old floor) - those ship the best of the 32, whose
+       thinnest region sits just under the floor, so even the fallback improves on
+       today's worst case. The alternatives were measured, not guessed: 4 CROSSINGS
+       exhausts the cap on 39% of loads and ink 100 on 11%, while a 1px sample stride
+       with an alpha>0 threshold moves the same cell by only 1.25x - i.e. the thin
+       cells are genuinely thin, not a measurement artifact. */
+    const CONTOUR_MIN_INK = 80
+
+    const isDarkScheme = () => typeof document !== 'undefined'
+      && document.body
+      && document.body.hasAttribute('data-ds-dark-theme')
+
+    /* Someone who asked the OS for less motion gets the pattern without the motion.
+       The layer itself still renders — a static topographic texture is not motion —
+       but the field morph does not start. This is checked live rather than cached
+       so changing the OS setting takes effect on the next reconciliation. */
+    const prefersReducedMotion = () => typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const contourWantsAnim = () => isContourAnimOn() && !prefersReducedMotion()
+      && !contourScrollPaused
+      && (typeof document === 'undefined' || !document.hidden)
+    let contourScrollPaused = false
+    let contourScrollTimer = null
+    let contourResizePending = false
+    const contourHasScrollEnd = typeof window !== 'undefined' && 'onscrollend' in window
+    const contourPauseOnScroll = () => {
+      if (!isEnabled() || contourWrap === null || !isContourScrollPauseOn() || !isContourAnimOn()) return
+      if (!contourScrollPaused) {
+        contourScrollPaused = true
+        if (contourWorker) contourWorker.pending = null
+        contourSwitchSig = ''
+        contourStopLoop()
+      }
+      if (!contourHasScrollEnd && typeof setTimeout === 'function') {
+        if (contourScrollTimer !== null && typeof clearTimeout === 'function') clearTimeout(contourScrollTimer)
+        contourScrollTimer = setTimeout(() => {
+          contourScrollTimer = null
+          contourScrollPaused = false
+          contourSwitchSig = ''
+          contourApplySwitches()
+        }, 10)
+      }
+    }
+    const contourResumeAfterScroll = () => {
+      if (!contourScrollPaused) return
+      if (contourScrollTimer !== null && typeof clearTimeout === 'function') clearTimeout(contourScrollTimer)
+      const resume = () => {
+        contourScrollTimer = null
+        contourScrollPaused = false
+        contourSwitchSig = ''
+        if (contourResizePending && contourHost !== null) {
+          contourResizePending = false
+          if (contourSizeTo(contourHost)) {
+            contourRefresh(true)
+          }
+        }
+        contourApplySwitches()
+      }
+      if (typeof setTimeout === 'function') contourScrollTimer = setTimeout(resume, 10)
+      else resume()
+    }
+    const onContourScroll = () => { contourPauseOnScroll() }
+    const onContourScrollEnd = () => { contourResumeAfterScroll() }
+    contourScrollHook = onContourScroll
+    contourScrollEndHook = onContourScrollEnd
+
+    /** Allocate the field + marching-squares scratch buffers for a viewport size. */
+    const contourBuild = (w, h) => {
+      /* ACCEPT-OR-REROLL. A random layout is not automatically a GOOD layout, and
+         this is the concrete lesson from making the seed per-load: the old fixed
+         seed had silently guaranteed a well-spread field, and once real randomness
+         arrived, some layouts left regions with no contour lines at all. Measured on
+         the 8x5 coverage grid ("near-empty" = under 0.6% ink):
+             independent uniform placement   5 failures in 12 seeds (up to 3 cells)
+             stratified placement alone      6 failures in 24 seeds (down to 0.00%)
+         Stratification fixes clumping but cannot fix the real mechanism: lines
+         appear only where the field CROSSES one of the 21 fixed levels, so a region
+         that is locally flat between two levels is blank no matter how the bumps
+         sit. Forcing a gradient steep enough to guarantee a crossing per cell would
+         take ~9.5 parallel lines across the width, which reads as stripes, not
+         terrain -- so distorting the field is the wrong lever.
+         Instead the candidate layout is CHECKED against the same invariant the test
+         asserts, and rejected if it fails. Each attempt is cheap (one field
+         evaluation on a coarse grid, no extraction, no drawing) and bounded, so the
+         worst case is a handful of evaluations at mount/resize time only.
+
+         The two halves are BOTH load-bearing, which was verified rather than
+         assumed -- with the validator in place but placement reverted to uniform,
+         4 of 8 loads exhausted the 12-attempt cap and shipped a fallback layout
+         (one run in four still rendered a blank cell). Stratification is what makes
+         an acceptable layout the common case: mean 2.5 candidates, max 6, never at
+         the cap. Validation is what makes it a guarantee. */
+      const attempts = 32
+      const step = contourStepFor(w, h)
+      let best = null
+      for (let attempt = 0; attempt < attempts; attempt++) {
+        const cand = contourBuildCandidate(w, h, attempt, step)
+        const score = contourCoverageScore(cand, w, h)
+        /* Prefer more crossing bands, then more ink in the thinnest region. The
+           tiebreak only matters if every attempt fails validation and the best of the
+           32 ships — measured at 0 of 200 seeds with the floor in place. */
+        if (best === null || score.worst > best.score.worst
+          || (score.worst === best.score.worst && score.ink > best.score.ink)) best = { cand, score }
+        // Comfortably above the 0.6%-ink failure line, in field terms: every cell
+        // must contain a spread of values wider than one level gap, so at least one
+        // level is guaranteed to cross it.
+        if (score.ok) break
+      }
+      contourField = best.cand.field
+      contourGeom = { w, h, cols: best.cand.cols, rows: best.cand.rows, step }
+    }
+
+    /* One candidate landscape. `salt` varies the draw per attempt while staying
+       deterministic for a given page load, so a resize reproduces the same accepted
+       layout instead of reshuffling the terrain under the user. */
+    const contourBuildCandidate = (w, h, salt, step) => {
+      const cols = Math.ceil(w / step) + 1
+      const rows = Math.ceil(h / step) + 1
+      /* Bump count adapts to the viewport -- see the note on VIEWPORT-ADAPTIVE
+         DENSITY. At or above the 640px short side this is the shipped 22, and a
+         narrow frame gets fewer islands so they stay separated instead of
+         stacking into bullseyes. */
+      const K = contourBumpsFor(w, h)
+      const rnd = contourRng((contourSeed + salt * 0x9E3779B1) >>> 0)
+      const m = Math.min(w, h)
+      const bx = new Float32Array(K), by = new Float32Array(K)
+      const ba = new Float32Array(K), bs = new Float32Array(K)
+      const dx = new Float32Array(K), dy = new Float32Array(K)
+      /* STRATIFIED placement, not independent uniform draws.
+
+         Uniform sampling clumps: measured over 12 random seeds it left up to 3
+         near-empty cells. Jittered grid instead -- the viewport is cut into a
+         near-square lattice of at least K cells and each bump is placed at a random
+         point inside its own cell. That keeps placement random while making a large
+         empty patch geometrically impossible. Cells are ordered by a Fisher-Yates
+         shuffle so the bump INDEX carries no positional bias: index drives
+         amplitude, radius and drift below, and walking cells in raster order would
+         correlate "left side of the screen" with "first sizes drawn".
+         The lattice spans the same -0.1..1.1 over-scan as before, so islands are
+         still cut by the viewport edges rather than all sitting fully inside. */
+      const gx = Math.max(1, Math.round(Math.sqrt(K * (w / Math.max(1, h)))))
+      const gy = Math.max(1, Math.ceil(K / gx))
+      const cells = []
+      for (let j = 0; j < gy; j++) for (let i = 0; i < gx; i++) cells.push(i + j * gx)
+      for (let i = cells.length - 1; i > 0; i--) {
+        const j = Math.floor(rnd() * (i + 1))
+        const t = cells[i]; cells[i] = cells[j]; cells[j] = t
+      }
+      const spanX = 1.2 * w, spanY = 1.2 * h
+      for (let k = 0; k < K; k++) {
+        const cell = cells[k % cells.length]
+        const ci = cell % gx
+        const cj = Math.floor(cell / gx)
+        // Random point inside this cell, in the over-scanned -0.1..1.1 space.
+        bx[k] = -0.1 * w + ((ci + rnd()) / gx) * spanX
+        by[k] = -0.1 * h + ((cj + rnd()) / gy) * spanY
+        // Mixed sign gives peaks AND basins; equal signs would read as one blob.
+        ba[k] = (rnd() < 0.5 ? -1 : 1) * (0.6 + rnd() * 0.9)
+        /* Radius: relative to the frame for the shipped look, but never below
+           CONTOUR_MIN_BUMPSAMPLES grid samples or the field aliases — see the note on
+           that constant. This floor is the fix for the tangled/piled-up lines. */
+        bs[k] = Math.max(step * CONTOUR_MIN_BUMPSAMPLES, (0.05 + rnd() * 0.09) * m)
+        dx[k] = rnd() * 2 - 1
+        dy[k] = rnd() * 2 - 1
+      }
+      /* Base undulation: three long, low-amplitude sine ridges spanning the whole
+         viewport. Reason this exists, from reviewing the first render: a sum of
+         gaussians decays to EXACTLY zero between islands, so the field there is
+         perfectly flat, no level ever crosses it, and the result had large blank
+         patches that exposed the construction. Real terrain has no such voids. The
+         ridges are far too gentle to create islands of their own — they just tilt
+         the whole sheet enough that contour lines keep running through the gaps,
+         which is what turns isolated bullseyes into one continuous landscape. */
+      const W2 = new Float32Array(9)
+      for (let i = 0; i < 3; i++) {
+        W2[i * 3] = (0.35 + rnd() * 0.5) * (Math.PI * 2) / Math.max(1, w)  // x freq
+        W2[i * 3 + 1] = (0.35 + rnd() * 0.5) * (Math.PI * 2) / Math.max(1, h) // y freq
+        W2[i * 3 + 2] = rnd() * Math.PI * 2                                 // phase
+      }
+      const hCount = (cols - 1) * rows
+      const eCount = hCount + cols * (rows - 1)
+      const field = {
+        cols, rows, step, K, bx, by, ba, bs, dx, dy, hCount, W2,
+        F: new Float32Array(cols * rows),
+        previous: new Float32Array(cols * rows),
+        hasPrevious: false,
+        smooth: new Float32Array(cols * rows),
+        // Exact row-block bounds include both rows and the shared right vertex.
+        // They reject empty regions without changing retained cells or path order.
+        blockCols: Math.ceil((cols - 1) / 16),
+        blockMin: new Float32Array(Math.ceil((cols - 1) / 16) * (rows - 1)),
+        blockMax: new Float32Array(Math.ceil((cols - 1) / 16) * (rows - 1)),
+        boundsReady: false,
+        ex: new Float32Array(eCount),
+        ey: new Float32Array(eCount),
+        es: new Int32Array(eCount).fill(-1),
+        n1: new Int32Array(eCount).fill(-1),
+        n2: new Int32Array(eCount).fill(-1),
+        seen: new Int32Array(eCount).fill(-1),
+        touched: new Int32Array(eCount),
+        seq: 0,
+      }
+      return { field, cols, rows }
+    }
+
+    /* Score a candidate landscape on the SAME invariant the coverage test asserts,
+       but measured on the field rather than on rendered pixels -- no extraction and
+       no canvas needed, so a rejected attempt costs one coarse evaluation.
+
+       A cell gets contour lines when the field inside it SPANS level boundaries.
+       Counting them is the right question, but "at least one" is NOT enough, and
+       that was measured: with a 1-crossing bar, 4 blank cells still slipped through
+       and every one of them DID contain drawn vertices -- a level was crossed in
+       just a corner of the cell, yielding a few pixels of stroke against a 0.6%-ink
+       bar. A grazing crossing is geometrically present and visually absent.
+       CONTOUR_MIN_CROSSINGS therefore demands the field sweep several level bands in
+       every cell, which is what "this region reads as terrain" actually means. */
+    const contourCoverageScore = (cand, w, h) => {
+      const f = cand.field
+      // Evaluate at phase 0: the accepted layout must be sound as first painted.
+      const prev = contourField
+      contourField = f
+      contourEvaluate(0)
+      contourField = prev
+      const { cols, rows, F } = f
+      const GX = 8, GY = 5
+      const span = CONTOUR_SPAN
+      /* Judge against the density this viewport will actually DRAW, not the
+         shipped constant: a narrow frame extracts fewer levels, so its per-quad
+         incidence count is proportionally smaller. Scoring it on CONTOUR_LEVELS
+         would demand 2x the ink of a 10-level sheet and push the re-roll loop to
+         its cap on every small window. */
+      const levelStep = (span * 2) / contourLevelsFor(w, h)
+      let worst = Infinity
+      let ok = true
+      let ink = Infinity
+      for (let gy = 0; gy < GY; gy++) {
+        for (let gx = 0; gx < GX; gx++) {
+          const i0 = Math.floor(gx * (cols - 1) / GX), i1 = Math.ceil((gx + 1) * (cols - 1) / GX)
+          const j0 = Math.floor(gy * (rows - 1) / GY), j1 = Math.ceil((gy + 1) * (rows - 1) / GY)
+          let mn = Infinity, mx = -Infinity
+          /* The ink proxy is accumulated over the QUADS of this region, in the same
+             walk that takes its min/max — see CONTOUR_MIN_INK. */
+          let regionInk = 0
+          for (let j = j0; j <= j1 && j < rows; j++) {
+            const row = j * cols
+            for (let i = i0; i <= i1 && i < cols; i++) {
+              const v = F[row + i]
+              if (v < mn) mn = v
+              if (v > mx) mx = v
+              if (j < j1 && j < rows - 1 && i < i1 && i < cols - 1) {
+                const a = v, b = F[row + i + 1]
+                const c = F[row + cols + i], d = F[row + cols + i + 1]
+                let qmn = a < b ? a : b, qmx = a > b ? a : b
+                if (c < qmn) qmn = c; if (c > qmx) qmx = c
+                if (d < qmn) qmn = d; if (d > qmx) qmx = d
+                if (qmn < -span) qmn = -span
+                if (qmx > span) qmx = span
+                if (qmx > qmn) regionInk += Math.floor(qmx / levelStep) - Math.ceil(qmn / levelStep) + 1
+              }
+            }
+          }
+          // Clamp to the drawn level range: values beyond +/-SPAN produce no lines.
+          const lo = Math.max(mn, -span), hi = Math.min(mx, span)
+          // How many level boundaries fall inside this cell's clamped range.
+          const crossings = hi <= lo ? 0
+            : Math.floor(hi / levelStep) - Math.ceil(lo / levelStep) + 1
+          if (crossings < worst) worst = crossings
+          if (crossings < CONTOUR_MIN_CROSSINGS) ok = false
+          if (regionInk < ink) ink = regionInk
+          if (regionInk < CONTOUR_MIN_INK) ok = false
+        }
+      }
+      return { ok, worst, ink }
+    }
+
+    /* Evaluate the field at `phase`. Bounded scatter: each bump adds itself only
+       within 2.6 sigma of its (drifting) centre. This is the measured 1.9x win
+       over evaluating every bump at every grid point. */
+    const contourEvaluate = (phase) => {
+      const f = contourField
+      if (f !== null) f.boundsReady = false
+      if (f === null) return
+      const { cols, rows, step, K, bx, by, ba, bs, dx, dy, F, W2 } = f
+      /* Seed the sheet with the base undulation instead of zero, so the gaps
+         between islands still have a gradient for the levels to cross. Separable
+         evaluation: sin(a+b) is expanded so the y term is computed once per row
+         rather than once per cell, which keeps this pass cheap. */
+      const BASE = 0.62
+      for (let i = 0; i < 3; i++) {
+        const fx = W2[i * 3], fy = W2[i * 3 + 1], ph = W2[i * 3 + 2] + phase * 0.11
+        const amp = BASE / 3
+        for (let j = 0; j < rows; j++) {
+          const yb = fy * (j * step) + ph
+          const sy = Math.sin(yb), cy2 = Math.cos(yb)
+          const row = j * cols
+          for (let c2 = 0; c2 < cols; c2++) {
+            const xb = fx * (c2 * step)
+            // sin(xb + yb) without a per-cell sin() of the sum
+            const v = Math.sin(xb) * cy2 + Math.cos(xb) * sy
+            if (i === 0) F[row + c2] = amp * v
+            else F[row + c2] += amp * v
+          }
+        }
+      }
+      for (let k = 0; k < K; k++) {
+        const s = bs[k]
+        const amp = s * 0.55
+        const cx = bx[k] + Math.sin(phase * dx[k] + k * 1.7) * amp
+        const cy = by[k] + Math.cos(phase * dy[k] + k * 2.3) * amp
+        const a = ba[k]
+        const inv = 1 / (2 * s * s)
+        const rad = 2.6 * s
+        let i0 = Math.floor((cx - rad) / step)
+        let i1 = Math.ceil((cx + rad) / step)
+        let j0 = Math.floor((cy - rad) / step)
+        let j1 = Math.ceil((cy + rad) / step)
+        if (i0 < 0) i0 = 0
+        if (j0 < 0) j0 = 0
+        if (i1 > cols - 1) i1 = cols - 1
+        if (j1 > rows - 1) j1 = rows - 1
+        for (let j = j0; j <= j1; j++) {
+          const ddy = j * step - cy
+          const dy2 = ddy * ddy
+          const row = j * cols
+          for (let i = i0; i <= i1; i++) {
+            const ddx = i * step - cx
+            const q = (ddx * ddx + dy2) * inv
+            if (q < 6.76) {
+              let weight = Math.exp(-q)
+              if (q > 4.8) {
+                const t = (q - 4.8) / (6.76 - 4.8)
+                const fade = 1 - t * t * (3 - 2 * t)
+                weight *= fade
+              }
+              F[row + i] += a * weight
+            }
+          }
+        }
+      }
+      const smooth = f.smooth
+      for (let pass = 0; pass < 5; pass++) {
+        for (let j = 0; j < rows; j++) {
+          const row = j * cols
+          for (let i = 0; i < cols; i++) {
+            const left = F[row + Math.max(0, i - 1)]
+            const center = F[row + i]
+            const right = F[row + Math.min(cols - 1, i + 1)]
+            smooth[row + i] = (left + 2 * center + right) * 0.25
+          }
+        }
+        for (let j = 0; j < rows; j++) {
+          const row = j * cols
+          const up = Math.max(0, j - 1) * cols
+          const down = Math.min(rows - 1, j + 1) * cols
+          for (let i = 0; i < cols; i++) {
+            F[row + i] = (smooth[up + i] + 2 * smooth[row + i] + smooth[down + i]) * 0.25
+          }
+        }
+      }
+      /* Track the field continuously between animation samples. Marching squares
+         can change an entire path at once when a saddle crosses a level; blending
+         the sampled field keeps that topology change from appearing as a twitch. */
+      if (f.hasPrevious && f.previous !== undefined) {
+        for (let i = 0; i < F.length; i++) {
+          f.previous[i] = f.previous[i] * 0.65 + F[i] * 0.35
+          F[i] = f.previous[i]
+        }
+      } else if (f.previous !== undefined) {
+        f.previous.set(F)
+      }
+      f.hasPrevious = true
+    }
+
+    /* Marching squares for one level, stitched into polylines.
+       Adjacency uses EDGE IDS in two Int32Arrays rather than float-position
+       matching or a Map: a contour edge has at most two neighbours, adjacent cells
+       address the identical edge id, so joins are exact and allocation-free. */
+    const contourExtractLevel = (L, out) => {
+      const f = contourField
+      const { cols, rows, step, F, ex, ey, es, n1, n2, seen, touched, hCount } = f
+      const st = ++f.seq
+      let tn = 0
+      const pt = (id, i0, j0, i1, j1) => {
+        if (es[id] === st) return id
+        const a = F[j0 * cols + i0]
+        const b = F[j1 * cols + i1]
+        let t = (L - a) / (b - a)
+        if (!(t >= 0)) t = 0
+        else if (t > 1) t = 1
+        ex[id] = (i0 + (i1 - i0) * t) * step
+        ey[id] = (j0 + (j1 - j0) * t) * step
+        es[id] = st
+        n1[id] = -1
+        n2[id] = -1
+        touched[tn++] = id
+        return id
+      }
+      const link = (a, b) => {
+        if (n1[a] < 0) n1[a] = b
+        else if (n2[a] < 0) n2[a] = b
+        if (n1[b] < 0) n1[b] = a
+        else if (n2[b] < 0) n2[b] = a
+      }
+      for (let j = 0; j < rows - 1; j++) {
+        const row = j * cols
+        for (let i = 0; i < cols - 1; i++) {
+          if (f.boundsReady && i % 16 === 0) {
+            const block = j * f.blockCols + Math.floor(i / 16)
+            if (L <= f.blockMin[block] || L > f.blockMax[block]) {
+              i = Math.min(i + 16, cols - 1) - 1
+              continue
+            }
+          }
+          const p0 = row + i
+          const p1 = p0 + 1
+          const p3 = p0 + cols
+          const p2 = p3 + 1
+          const v0 = F[p0], v1 = F[p1], v2 = F[p2], v3 = F[p3]
+          let mn = v0, mx = v0
+          if (v1 < mn) mn = v1; else if (v1 > mx) mx = v1
+          if (v2 < mn) mn = v2; else if (v2 > mx) mx = v2
+          if (v3 < mn) mn = v3; else if (v3 > mx) mx = v3
+          // Whole cell on one side of the level: nothing crosses it.
+          if (L <= mn || L > mx) continue
+          const idx = (v0 > L ? 1 : 0) | (v1 > L ? 2 : 0) | (v2 > L ? 4 : 0) | (v3 > L ? 8 : 0)
+          const T = () => pt(j * (cols - 1) + i, i, j, i + 1, j)
+          const B = () => pt((j + 1) * (cols - 1) + i, i, j + 1, i + 1, j + 1)
+          const Le = () => pt(hCount + j * cols + i, i, j, i, j + 1)
+          const Ri = () => pt(hCount + j * cols + i + 1, i + 1, j, i + 1, j + 1)
+          switch (idx) {
+            case 1: case 14: link(T(), Le()); break
+            case 2: case 13: link(T(), Ri()); break
+            case 3: case 12: link(Le(), Ri()); break
+            case 4: case 11: link(Ri(), B()); break
+            case 6: case 9: link(T(), B()); break
+            case 7: case 8: link(Le(), B()); break
+            // Ambiguous saddles use the bilinear asymptotic decider. The sign of
+            // a*c-b*d selects whether the diagonal high/low regions are connected;
+            // using the cell average alone is wrong when opposite corners differ in
+            // magnitude and produces the long V-shaped joins seen in the render.
+            case 5: {
+              const a = v0 - L, b = v1 - L, c = v2 - L, d = v3 - L
+              const saddle = a * c - b * d
+              if (saddle > 0) { link(T(), Ri()); link(Le(), B()) }
+              else { link(T(), Le()); link(Ri(), B()) }
+              break
+            }
+            case 10: {
+              const a = v0 - L, b = v1 - L, c = v2 - L, d = v3 - L
+              const saddle = a * c - b * d
+              if (saddle < 0) { link(T(), Le()); link(Ri(), B()) }
+              else { link(T(), Ri()); link(Le(), B()) }
+              break
+            }
+          }
+        }
+      }
+      const walk = (start) => {
+        const path = []
+        let cur = start
+        let prev = -1
+        for (;;) {
+          path.push(ex[cur], ey[cur])
+          seen[cur] = st
+          const a = n1[cur]
+          const b = n2[cur]
+          let nx = -1
+          if (a >= 0 && a !== prev && seen[a] !== st) nx = a
+          else if (b >= 0 && b !== prev && seen[b] !== st) nx = b
+          if (nx < 0) {
+            // Closed loop: step back onto the first point so the ring has no gap.
+            if ((a === start || b === start) && path.length > 4) path.push(ex[start], ey[start])
+            break
+          }
+          prev = cur
+          cur = nx
+        }
+        return path
+      }
+      /* Reject debris before it reaches the draw list. Judged on the path's
+         ON-CANVAS geometry, so an off-grid sliver with no visible pixels is
+         dropped even when its raw length looks respectable. See the note on
+         CONTOUR_MIN_LEN / CONTOUR_MIN_RING_BOX for the measurements behind both
+         thresholds. */
+      const W = contourGeom !== null ? contourGeom.w : 0
+      const H = contourGeom !== null ? contourGeom.h : 0
+      const keep = (p) => {
+        if (p.length < 8) return false
+        // Visible length, plus the bounding box of the part actually on screen.
+        let vis = 0
+        let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity
+        let seenIn = false
+        for (let k = 0; k < p.length; k += 2) {
+          const x = p[k], y = p[k + 1]
+          const inside = x >= 0 && x <= W && y >= 0 && y <= H
+          if (inside) {
+            seenIn = true
+            if (x < minx) minx = x
+            if (x > maxx) maxx = x
+            if (y < miny) miny = y
+            if (y > maxy) maxy = y
+          }
+          if (k >= 2) {
+            const px2 = p[k - 2], py2 = p[k - 1]
+            const prevIn = px2 >= 0 && px2 <= W && py2 >= 0 && py2 <= H
+            if (inside && prevIn) {
+              const dx = x - px2, dy = y - py2
+              vis += Math.sqrt(dx * dx + dy * dy)
+            }
+          }
+        }
+        if (!seenIn) return false            // entirely off-canvas: pure debris
+        if (vis < CONTOUR_KEEP_LEN) return false
+        /* A tiny CLOSED ring is an apex bullseye and reads as a dot. Open chains of
+           the same extent are left alone: they are the visible corner of a stroke
+           that continues off-canvas, and clipping one would punch a hole in a line
+           the user can see running to the edge. */
+        const gapx = p[0] - p[p.length - 2]
+        const gapy = p[1] - p[p.length - 1]
+        const closed = (gapx * gapx + gapy * gapy) < 4
+        if (closed && (maxx - minx) < CONTOUR_KEEP_RING
+          && (maxy - miny) < CONTOUR_KEEP_RING) return false
+        return true
+      }
+      /* TANGENCY NEEDLES. Where a level runs nearly TANGENT to the field, the true
+         isoline has a smooth, very high curvature tip. Marching squares interpolates
+         linearly on a 10px grid, so it cannot represent that tip: it emits a hairpin
+         that goes out and comes straight back, with a BASE (the gap between the
+         apex's two neighbours) far narrower than the 1px stroke. Measured on the real
+         output, worst case: apex 6.26px out from a base of 0.831px.
+
+         At that width the outbound and return strokes paint the SAME pixels, so the
+         pair does not read as a narrow valley — only the protruding whisker shows,
+         which is precisely the "irregular sharp angle" in issue #3. Smoothing cannot
+         help: the midpoint spline faithfully reproduces a feature that is genuinely
+         in the geometry, so it has to be removed here, at the source.
+
+         The whole hairpin is collapsed (see the note on the merge below). Both tests
+         are required and were measured over 24 frames (152.6k vertices, 1.18Mpx of
+         ink):
+           base < 2px   the stroke cannot resolve it (a 1px line is ~1px wide)
+           turn > 90    it doubles back rather than merely turning a corner
+         That is 0.7 vertices per frame and 0.0037% of total ink -- artifact removal,
+         not thinning. Real narrow features are untouched: turns over 90 degrees have
+         a median base of 4.03px, well clear of the cutoff, and the whole 8-12px base
+         band (29562 vertices) has a p99 turn of only 21.7 degrees. */
+      const deneedle = (p) => {
+        const n = p.length / 2
+        if (n < 4) return p
+        /* Scan first and return the ORIGINAL array when there is nothing to do, so
+           the overwhelmingly common path allocates nothing at 24fps. */
+        let found = false
+        for (let k = 1; k < n - 1; k++) {
+          const bx = p[(k + 1) * 2] - p[(k - 1) * 2]
+          const by = p[(k + 1) * 2 + 1] - p[(k - 1) * 2 + 1]
+          if (bx * bx + by * by >= 4) continue          // base >= 2px: keep
+          const ax = p[k * 2] - p[(k - 1) * 2]
+          const ay = p[k * 2 + 1] - p[(k - 1) * 2 + 1]
+          const cx = p[(k + 1) * 2] - p[k * 2]
+          const cy = p[(k + 1) * 2 + 1] - p[k * 2 + 1]
+          // turn > 90 degrees <=> the two segment vectors point against each other.
+          if (ax * cx + ay * cy < 0) { found = true; break }
+        }
+        if (!found) return p
+        const gx = p[0] - p[(n - 1) * 2]
+        const gy = p[1] - p[(n - 1) * 2 + 1]
+        const closed = (gx * gx + gy * gy) < 4
+        /* COLLAPSE THE WHOLE NEEDLE, not just its tip. Dropping the apex alone leaves
+           the base itself as a real segment, and that was measured to be worse than
+           the disease: a 0.831px stub inherits the reversal as TWO ~78-degree turns
+           (10.20 -> 0.83 -> 10.25px). The apex AND its far neighbour are therefore
+           both consumed, and the surviving previous vertex is pulled onto the base
+           midpoint -- a sub-pixel move (half of at most 2px) that no 1px stroke can
+           show, leaving one smooth vertex where the hairpin was.
+           Each test uses the SURVIVING previous vertex, so a run of needles collapses
+           progressively instead of each test being fooled by a neighbour that is
+           itself about to be consumed. */
+        const q = [p[0], p[1]]
+        let k = 1
+        while (k < n - 1) {
+          const px = q[q.length - 2], py = q[q.length - 1]
+          const bx = p[(k + 1) * 2] - px, by = p[(k + 1) * 2 + 1] - py
+          if (bx * bx + by * by < 4) {
+            const ax = p[k * 2] - px, ay = p[k * 2 + 1] - py
+            const cx = p[(k + 1) * 2] - p[k * 2], cy = p[(k + 1) * 2 + 1] - p[k * 2 + 1]
+            if (ax * cx + ay * cy < 0) {
+              if (k + 1 < n - 1) {
+                q[q.length - 2] = (px + p[(k + 1) * 2]) / 2
+                q[q.length - 1] = (py + p[(k + 1) * 2 + 1]) / 2
+                k += 2
+                continue
+              }
+              // The far neighbour is the final vertex, which must survive to keep an
+              // endpoint (or a ring's closure) intact: consume only the apex.
+              k += 1
+              continue
+            }
+          }
+          q.push(p[k * 2], p[k * 2 + 1])
+          k += 1
+        }
+        q.push(p[(n - 1) * 2], p[(n - 1) * 2 + 1])
+        /* A ring is closed by REPEATING its start vertex, and the merge above may have
+           nudged that start. Re-anchor the repeat so the ring stays exactly closed and
+           both keep() and the cyclic draw path still classify it as one. */
+        if (closed) {
+          q[q.length - 2] = q[0]
+          q[q.length - 1] = q[1]
+        }
+        return q
+      }
+      // Open chains first (they have a free end), then whatever remains is a loop.
+      // Doing it in this order stops a ring being entered mid-way and split in two.
+      for (let k = 0; k < tn; k++) {
+        const id = touched[k]
+        if (seen[id] !== st && n2[id] < 0) {
+          const p = deneedle(walk(id))
+          if (keep(p)) out.push(p)
+        }
+      }
+      for (let k = 0; k < tn; k++) {
+        const id = touched[k]
+        if (seen[id] !== st) {
+          const p = deneedle(walk(id))
+          if (keep(p)) out.push(p)
+        }
+      }
+    }
+
+    const contourExtract = (phase, trailPoints, trailNow) => {
+      if (contourField === null) return
+      contourEvaluate(phase)
+      if (trailPoints && trailPoints.length) contourOverlayTrail(contourField, trailPoints, trailNow)
+      const f = contourField
+      // One O(cells) range pass is shared by all 21 extraction levels. Scratch
+      // survives across frames; no resolution, smoothing or density is reduced.
+      for (let j = 0; j < f.rows - 1; j++) {
+        const row = j * f.cols
+        for (let block = 0; block < f.blockCols; block++) {
+          const begin = block * 16
+          const end = Math.min(begin + 16, f.cols - 1)
+          let min = Infinity, max = -Infinity
+          for (let i = begin; i <= end; i++) {
+            const a = f.F[row + i], b = f.F[row + f.cols + i]
+            if (a < min) min = a
+            if (a > max) max = a
+            if (b < min) min = b
+            if (b > max) max = b
+          }
+          const k = j * f.blockCols + block
+          f.blockMin[k] = min
+          f.blockMax[k] = max
+        }
+      }
+      f.boundsReady = true
+      contourPaths = []
+      const span = CONTOUR_SPAN
+      /* Level count follows the viewport: the same VIEWPORT-ADAPTIVE DENSITY
+         contourBuildCandidate() laid the bumps out with. At or above the 640px
+         short side this is exactly the shipped loop, so desktop output is
+         unchanged. */
+      const levels = contourLevelsFor(contourGeom.w, contourGeom.h)
+      const stepL = (span * 2) / levels
+      for (let n = 0; n <= levels; n++) {
+        contourExtractLevel(-span + n * stepL, contourPaths)
+      }
+    }
+
+    /* Stroke colour. Values are measured, not guessed: on cream the pure signal
+       yellow #fff500 is almost invisible (it is nearly as light as the paper), so
+       light mode uses a darkened olive-yellow at higher alpha, while dark mode can
+       use the signal yellow itself at low alpha. Both were checked by sampling a
+       render: the pattern reads as texture and body text keeps full contrast
+       because the sheet sits BEHIND it.
+
+       A canvas stroke cannot be a CSS variable — this is the ONE accent surface the
+       palette switch cannot reach declaratively, so the palette is read here and
+       the sheet is redrawn when it changes (see the palette MutationObserver).
+
+       Written as 8-DIGIT HEX (#RRGGBBAA) so every accent value in this package is
+       expressed the same way. Verified in a real browser rather than assumed:
+       canvas normalises '#14d0d045' to exactly the rgba() it would have parsed
+       (measured fillStyle 'rgba(20, 208, 208, 0.267)', painted pixel alpha 68/255).
+
+       The cyan alphas are NOT copied from the yellow ones. Equal alpha does not
+       mean equal presence: cyan composited at yellow's 0.20 over #101110 measured
+       1.332:1 against the yellow's 1.734:1 — a 23% drop, which reads as the
+       feature having quietly weakened on switch. Each palette is therefore tuned
+       to the same composited contrast rather than the same number, and
+       test/palette-contrast.test.js fails if any two drift more than 20% apart:
+         谷地黄 dark  #fff50033  (0.20)  1.734:1
+         谷地黄 light #beaf006b  (0.42)  1.291:1
+         武陵青 dark  #14d0d045  (0.27)  1.755:1  (+1.2%)
+         武陵青 light #14d0d07a  (0.48)  1.289:1  (-0.2%)
+         重燃赤 dark  #ff3b2e66  (0.40)  1.737:1  (+0.2%)
+         重燃赤 light #ff3b2e36  (0.21)  1.297:1  (+0.5%)
+         浸蓝   dark  #7d6fff61  (0.38)  1.706:1  (-1.6%)
+         浸蓝   light #2831cc26  (0.15)  1.282:1  (-0.7%)
+       Both cyan alphas came DOWN from the first version (0.32 / 0.30 at the old
+       darker accent): a brighter stroke composites stronger, so holding the same
+       on-screen strength means less of it. Light-mode cyan still needs no darkened
+       variant the way yellow does, because it is not close to paper-white. Red
+       needs the LOWEST alpha of the three in light mode and the HIGHEST in dark:
+       the same colour moves much further per unit of alpha against cream than
+       against near-black, so a single number would read as a stain on paper or as
+       nothing on black. Indigo repeats red's pattern even more sharply — it is the
+       dimmest accent of the four (L* 55), so its dark stroke needs the highest
+       alpha of any palette (0.38) to reach the same 1.7:1, while on cream the
+       DEEP step carries it at 0.15 instead (the pale accent at any alpha only got
+       to 1.20). The tags below are what the test greps for, so renaming them
+       breaks the check loudly instead of silently.
+
+       Kept as a lookup keyed by palette id rather than a ternary chain: with four
+       palettes a chain silently answers for a name it has never heard of, which is
+       exactly the bug this file already paid for once. */
+    const CONTOUR_STROKE = {
+      // EDGE_STROKE_DARK_YELLOW: #fff50033
+      // EDGE_STROKE_DARK_CYAN: #14d0d045
+      // EDGE_STROKE_DARK_EMBER: #ff3b2e66
+      // EDGE_STROKE_DARK_ABYSS: #7d6fff61
+      // EDGE_STROKE_DARK_FOUNDATION: #4b93ff55
+      dark: { valley: '#fff50033', wuling: '#14d0d045', ember: '#ff3b2e66', abyss: '#7d6fff61', foundation: '#4b93ff55' },
+      // EDGE_STROKE_LIGHT_YELLOW: #beaf006b
+      // EDGE_STROKE_LIGHT_CYAN: #14d0d07a
+      // EDGE_STROKE_LIGHT_EMBER: #ff3b2e36
+      // EDGE_STROKE_LIGHT_ABYSS: #2831cc26
+      // EDGE_STROKE_LIGHT_FOUNDATION: #1b3fb022
+      light: { valley: '#beaf006b', wuling: '#14d0d07a', ember: '#ff3b2e36', abyss: '#2831cc26', foundation: '#1b3fb022' },
+    }
+    const contourStroke = () => {
+      const table = CONTOUR_STROKE[isDarkScheme() ? 'dark' : 'light']
+      return table[activePalette()] || table.valley
+    }
+
+    const contourDrawLines = () => {
+      if (contourLineCv === null || contourGeom === null) return
+      const ctx = contourLineCv.getContext('2d')
+      if (!ctx) return
+      const { w, h } = contourGeom
+      /* Geometry stays in CSS px; scale the context to the backing store that
+         contourSizeTo sized at (capped) devicePixelRatio, so strokes rasterise
+         at device resolution instead of being upsampled into blur on HiDPI
+         screens. Derived from the canvas itself, and skipped entirely at a 1x
+         store or when the context has no setTransform (the spliced-in test
+         harnesses), so a 1x render is byte-identical to before. */
+      const scale = (w > 0 && typeof contourLineCv.width === 'number' && contourLineCv.width > 0 && contourLineCv.width !== w)
+        ? contourLineCv.width / w : 1
+      if (scale !== 1 && typeof ctx.setTransform === 'function') ctx.setTransform(scale, 0, 0, scale, 0, 0)
+      ctx.clearRect(0, 0, w, h)
+      ctx.strokeStyle = contourStroke()
+      ctx.lineWidth = 1
+      ctx.lineJoin = 'round'
+      /* Marching squares emits one vertex per grid-cell edge. Three Chaikin passes
+         cut local corners before the clamped cubic B-spline rounds broad bends.
+         This reduces angularity without changing the field or adding another
+         extraction pass. Open endpoints remain fixed; closed rings wrap cyclically.
+
+         PASS COUNT IS SIZE-ADAPTIVE: see CONTOUR_SMOOTH_FULL. Every ordinary window
+         keeps three passes; a bigger sheet drops to two and then one. */
+      const smoothPath = (source) => {
+        const count = source.length / 2
+        if (count < 3) return source
+        const closed = (source[0] - source[source.length - 2]) ** 2
+          + (source[1] - source[source.length - 1]) ** 2 < 4
+        /* Flat scratch throughout: the previous shape built one [x, y] array per
+           point PER PASS — ~14 small arrays per source vertex, ~65k per sheet at
+           1440x900 — which is pure GC inside the animation frame on both painters. */
+        let points = closed ? source.slice(0, source.length - 2) : source.slice()
+        const passes = count <= CONTOUR_SMOOTH_FULL ? 3 : (count <= CONTOUR_SMOOTH_LIMIT ? 2 : 1)
+        for (let pass = 0; pass < passes; pass++) {
+          const n = points.length / 2
+          const limit = closed ? n : n - 1
+          const next = new Array(n * 4)
+          let w2 = 0
+          if (!closed) { next[w2++] = points[0]; next[w2++] = points[1] }
+          for (let k = 0; k < limit; k++) {
+            const a = k * 2
+            const b = ((k + 1) % n) * 2
+            const ax = points[a], ay = points[a + 1]
+            const bx = points[b], by = points[b + 1]
+            next[w2++] = ax * 0.75 + bx * 0.25
+            next[w2++] = ay * 0.75 + by * 0.25
+            next[w2++] = ax * 0.25 + bx * 0.75
+            next[w2++] = ay * 0.25 + by * 0.75
+          }
+          if (!closed) { next[w2++] = points[points.length - 2]; next[w2++] = points[points.length - 1] }
+          points = w2 === next.length ? next : next.slice(0, w2)
+        }
+        if (!closed) return points
+        // Re-anchor the repeated start vertex so the ring stays exactly closed.
+        const out = points.slice()
+        out.push(out[0], out[1])
+        return out
+      }
+      /* Chaikin removes local grid noise. A constrained Catmull-Rom cubic then
+         gives each join one shared tangent. The handle cap prevents overshoot at
+         narrow saddles while the larger tangent factor removes long rounded-polygon
+         bends that remain visible with midpoint quadratics. */
+      const drawSmoothPath = (source) => {
+        const count = source.length / 2
+        if (count < 3) {
+          ctx.moveTo(source[0], source[1])
+          for (let k = 2; k < source.length; k += 2) ctx.lineTo(source[k], source[k + 1])
+          return
+        }
+        const closed = (source[0] - source[source.length - 2]) ** 2
+          + (source[1] - source[source.length - 1]) ** 2 < 4
+        const limit = closed ? count - 1 : count
+        const at = (index) => {
+          const k = closed
+            ? (index + limit) % limit
+            : Math.max(0, Math.min(limit - 1, index))
+          return k * 2
+        }
+        /* Tangents from scalars, with squared lengths wherever the comparison allows
+           it. The previous shape allocated eight [x, y] arrays and ran up to six
+           Math.hypot per SEGMENT — tens of thousands of segments per frame, on both
+           the WebGL painter and the canvas fallback. Math.sqrt replaces hypot because
+           every argument here is a pixel delta, far from hypot's overflow range. */
+        const tangentAt = (index, out) => {
+          const i = at(index)
+          const p = at(index - 1)
+          const n = at(index + 1)
+          const cx = source[i], cy = source[i + 1]
+          const inX = cx - source[p], inY = cy - source[p + 1]
+          const outX = source[n] - cx, outY = source[n + 1] - cy
+          let tx, ty, cap
+          if (!closed && index === 0) {
+            tx = outX * 0.4
+            ty = outY * 0.4
+            cap = Math.sqrt(outX * outX + outY * outY) * 0.55
+          } else if (!closed && index === limit - 1) {
+            tx = inX * 0.4
+            ty = inY * 0.4
+            cap = Math.sqrt(inX * inX + inY * inY) * 0.55
+          } else {
+            tx = (source[n] - source[p]) * 0.32
+            ty = (source[n + 1] - source[p + 1]) * 0.32
+            cap = Math.sqrt(Math.min(inX * inX + inY * inY, outX * outX + outY * outY)) * 0.62
+          }
+          const len2 = tx * tx + ty * ty
+          if (len2 > cap * cap && len2 > 0) {
+            const s = cap / Math.sqrt(len2)
+            tx *= s
+            ty *= s
+          }
+          out[0] = tx
+          out[1] = ty
+        }
+        ctx.moveTo(source[0], source[1])
+        const segments = closed ? limit : limit - 1
+        const t0 = [0, 0]
+        const t1 = [0, 0]
+        for (let k = 0; k < segments; k++) {
+          const s = at(k)
+          const e = at(k + 1)
+          tangentAt(k, t0)
+          tangentAt(k + 1, t1)
+          ctx.bezierCurveTo(
+            source[s] + t0[0], source[s + 1] + t0[1],
+            source[e] - t1[0], source[e + 1] - t1[1],
+            source[e], source[e + 1],
+          )
+        }
+        /* Mark a ring as a RING. The cyclic tangents above already make the seam C1
+           and the final span already lands exactly on the start point, so this adds
+           no geometry — but without it the canvas treats the path as open and butts
+           two caps together at the seam instead of joining them, which is defect (2)
+           of issue #3. contour-cusps.test.js guards this. */
+        if (closed) ctx.closePath()
+      }
+      const isRing = (p) => {
+        const n = p.length - 2
+        return n >= 2 && (p[0] - p[n]) ** 2 + (p[1] - p[n + 1]) ** 2 < 4
+      }
+      /* ONE STROKE, RINGS FIRST — and the ORDER matters for the canvas fallback, not
+         for looks. `closePath()` on a real 2D context finalises the current subpath by
+         splicing it into the path accumulated so far, so its cost grows with
+         everything already in that path (measured on the canvas fallback: 18 calls per
+         sheet averaging 0.278 ms, max 1.2 ms, ~16% of the frame). Drawing the rings
+         while the path still holds only other rings bounds every splice to ring
+         geometry. Output is unchanged either way: canvas stroke coverage is a union,
+         and the WebGL painter blends with MAX (commutative), so subpath order cannot
+         affect the result. Stroking each path separately would also fix the cost but
+         double-composites overlapping strokes and visibly darkens every crossing —
+         the very "piled-up lines" look this avoids. */
+      ctx.beginPath()
+      for (let i = 0; i < contourPaths.length; i++) {
+        const p = contourPaths[i]
+        if (isRing(p)) drawSmoothPath(smoothPath(p))
+      }
+      for (let i = 0; i < contourPaths.length; i++) {
+        const p = contourPaths[i]
+        if (!isRing(p)) drawSmoothPath(smoothPath(p))
+      }
+      ctx.stroke()
+    }
+
+    /* Optional worker backend. One in-flight frame and one latest pending frame. */
+    const CONTOUR_RENDERER_KEY = 'dsh-theme-endfield-contour-renderer'
+    const readContourRenderer = () => prefsGet(CONTOUR_RENDERER_KEY) === 'worker-webgl' ? 'worker-webgl' : 'canvas'
+    let contourWorker = null, contourWorkerFailed = false, contourBackendChoice = 'canvas'
+    const contourDisposeWorker = () => {
+      const state = contourWorker
+      contourWorker = null
+      if (!state) return
+      clearTimeout(state.timer)
+      state.worker.terminate()
+      URL.revokeObjectURL(state.url)
+      state.pending = null
+    }
+    const contourWorkerFail = (state, reason) => {
+      if (contourWorker !== state) return
+      contourWorkerFailed = true
+      contourTeardown()
+      syncContour()
+      if (contourWrap) contourWrap.setAttribute('data-endfield-renderer-reason', reason)
+    }
+    const contourFlushWorker = () => {
+      const state = contourWorker
+      if (!state || !state.ready || state.busy || !state.pending || document.hidden) return
+      const frame = state.pending
+      state.pending = null; state.busy = true
+      state.seq += 1
+      state.timer = setTimeout(() => contourWorkerFail(state, 'worker render timeout'), 2000)
+      try { state.worker.postMessage({...frame, type:'frame', seq:state.seq}) }
+      catch (error) { contourWorkerFail(state, 'worker frame submission failed') }
+    }
+    const contourStartWorker = (canvas) => {
+      if (readContourRenderer() !== 'worker-webgl' || contourWorkerFailed) return
+      if (typeof Worker !== 'function' || typeof OffscreenCanvas !== 'function'
+        || typeof canvas.transferControlToOffscreen !== 'function') {
+        contourWorkerFailed = true
+        return
+      }
+      let url = null, worker = null
+      try {
+        url = URL.createObjectURL(new Blob([CONTOUR_WORKER_SOURCE], {type:'text/javascript'}))
+        worker = new Worker(url)
+        const state = {worker,url,ready:false,busy:false,pending:null,seq:0,timer:null}
+        contourWorker = state
+        state.timer = setTimeout(() => contourWorkerFail(state, 'worker initialization timeout'), 8000)
+        worker.onmessage = ({data}) => {
+          if (contourWorker !== state) return
+          if (data.type === 'ready') {
+            try {
+              const offscreen = canvas.transferControlToOffscreen()
+              worker.postMessage({type:'init',canvas:offscreen,seed:contourSeed},[offscreen])
+            } catch(error) { contourWorkerFail(state,'canvas transfer failed') }
+          } else if (data.type === 'initialized') {
+            clearTimeout(state.timer); state.ready = true
+            if (contourWrap) contourWrap.setAttribute('data-endfield-renderer',data.rasterizer)
+            contourFlushWorker()
+          } else if (data.type === 'painted') {
+            if (!state.busy || data.seq !== state.seq) return
+            clearTimeout(state.timer);state.busy = false
+            contourFlushWorker()
+          } else if (data.type === 'error') contourWorkerFail(state,data.message || 'worker failed')
+        }
+        worker.addEventListener('error', () => contourWorkerFail(state,'worker error'))
+        worker.addEventListener('messageerror', () => contourWorkerFail(state,'worker message error'))
+      } catch(error) {
+        if(worker)worker.terminate()
+        if(url)URL.revokeObjectURL(url)
+        contourWorker = null;contourWorkerFailed = true
+      }
+    }
+    const contourRefresh = (geometry) => {
+      if (contourWorker !== null) {
+        if (!contourGeom || document.hidden) return
+        const ratio = contourWorkerDprFor(contourGeom.w, contourGeom.h,
+          Math.min(2, Math.max(.1, window.devicePixelRatio || 1)))
+        const pending = contourWorker.pending
+        contourWorker.pending = {w:contourGeom.w,h:contourGeom.h,dpr:ratio,phase:contourPhase,
+          color:contourStroke(),geometry:geometry || !!(pending && pending.geometry)}
+        contourFlushWorker()
+      } else {
+        /* The main-thread painter runs the SAME entry point the animation frame
+           uses, so the mouse trail is sampled and folded into the field here too;
+           calling contourExtract directly would bypass the trail entirely. */
+        if (geometry) contourExtractFrame(contourPhase)
+        contourDrawLines()
+      }
+    }
+
+    /* The app frame: the only ancestor that is both position:relative and free of a
+       stacking context, so an inset:0 child paints above the frame's own background
+       and below every positioned descendant.
+
+       It is located via its CENTRE COLUMN child, not by matching '_frame' directly.
+       Verified against the installed bundles: '_frame' as a CSS-module suffix is
+       used by three different components (the layout frame, two user-question
+       components), so a [class*='_frame'] match is ambiguous and could attach the
+       layer to a question card. '_centerCol' and '_sidebarCol' are each unique to
+       the layout frame, so the frame is identified as their parent. Matching on the
+       module SUFFIX rather than the current hash keeps this working across an app
+       rebuild that rehashes the module.
+
+       WHY AN ANCESTOR WALK AND NOT `col.parentElement`. DSH 0.14's shell puts an
+       anonymous wrapper between the frame and each column, and that wrapper is
+       `display: contents`. A contents box generates no layout box, so its own
+       getBoundingClientRect() is 0x0 for its whole life — the old
+       parentElement-then-measure lookup therefore measured the WRAPPER, failed the
+       size test, and returned null while the real frame sat one level further up.
+       Because the rejection is a plain `return null`, nothing threw and nothing
+       logged: the switch stayed on, no layer existed, the console was clean, and
+       the only visible symptom was a background that never appeared (issue #45).
+
+       So: walk up to the first ancestor that actually has a box and is not
+       `display: contents`, and let a POSITIONED one win, because the layer is
+       position:absolute/inset:0 and needs that ancestor as its containing block.
+       The first sized-but-static ancestor is kept as a fallback only, so shells
+       that positioned the frame itself (0.1.x / 0.2.x) behave exactly as before.
+       The walk is bounded and stops below body: mounting the sheet on the body
+       would cover the window instead of one column layout. */
+    const findAppFrame = () => {
+      if (typeof document === 'undefined') return null
+      const col = document.querySelector('[class$="_centerCol"], [class*="_centerCol "]')
+      if (col === null) return null
+      const canMeasureStyle = typeof getComputedStyle === 'function'
+      let node = col.parentElement
+      let sized = null
+      for (let depth = 0; depth < 6 && node !== null && node !== document.body; depth++) {
+        const r = node.getBoundingClientRect()
+        const cs = canMeasureStyle ? getComputedStyle(node) : null
+        if (r.width > 0 && r.height > 0 && (cs === null || cs.display !== 'contents')) {
+          // No getComputedStyle (bare test DOM) == the pre-0.14 contract: first sized parent wins.
+          if (cs === null || cs.position !== 'static') return node
+          if (sized === null) sized = node
+        }
+        node = node.parentElement
+      }
+      return sized
+    }
+
+    // DOM sampling stays outside the extraction kernel, which remains usable
+    // by headless geometry tests and future renderers with explicit trail input.
+    const contourExtractFrame = (phase) => {
+      if (!contourTrailListening) { contourExtract(phase); return }
+      const now = (typeof performance !== 'undefined' && typeof performance.now === 'function')
+        ? performance.now() : Date.now()
+      if (contourTrailPointer !== null && contourHost !== null) {
+        const point = contourTrailPointer
+        contourTrailPointer = null
+        const rect = contourHost.getBoundingClientRect()
+        const x = point.x - rect.left, y = point.y - rect.top
+        if (x >= 0 && y >= 0 && x <= rect.width && y <= rect.height) {
+          contourTrail.push(x, y, point.t, point.receivedAt)
+        }
+      }
+      const points = contourTrail.view(now)
+      contourExtract(phase, points, now)
+      contourTrailPainted = points.length > 0
+    }
+
+    const onContourPointerMove = (event) => {
+      if (event.pointerType !== 'mouse' || event.isPrimary === false || !contourTrailListening) return
+      contourTrailPointer = { x: event.clientX, y: event.clientY, t: event.timeStamp,
+        receivedAt: (typeof performance !== 'undefined' && typeof performance.now === 'function')
+          ? performance.now() : Date.now() }
+    }
+    const onContourPointerLeave = () => { contourTrailPointer = null }
+    const contourResetTrail = (redraw) => {
+      const painted = contourTrailPainted
+      contourTrail.clear()
+      contourTrailPointer = null
+      contourTrailPainted = false
+      if (redraw && painted && contourWrap !== null && contourField !== null) {
+        contourExtractFrame(contourPhase)
+        contourDrawLines()
+      }
+    }
+    const contourSyncTrail = (active) => {
+      if (active === contourTrailListening) return
+      contourTrailListening = active
+      if (contourHost !== null && typeof contourHost.addEventListener === 'function') {
+        if (active) {
+          contourHost.addEventListener('pointermove', onContourPointerMove, { passive: true, capture: true })
+          contourHost.addEventListener('pointerleave', onContourPointerLeave, { passive: true })
+        } else {
+          contourHost.removeEventListener('pointermove', onContourPointerMove, true)
+          contourHost.removeEventListener('pointerleave', onContourPointerLeave)
+        }
+      }
+      if (!active) contourResetTrail(true)
+    }
+    const onContourEnvironmentChange = () => {
+      contourResetTrail(true)
+      contourSwitchSig = ''
+      contourApplySwitches()
+    }
+    /* A DPR-only change re-rasterizes at the new ratio; a change landing during a
+       scroll pause is remembered and applied by the resume path, exactly like a
+       ResizeObserver callback. */
+    const onContourResolutionChange = () => {
+      if (contourHost === null) return
+      if (contourScrollPaused) { contourResizePending = true; return }
+      if (contourSizeTo(contourHost)) contourRefresh(true)
+    }
+    const contourSizeTo = (host) => {
+      const r = host.getBoundingClientRect()
+      const w = Math.max(1, Math.round(r.width))
+      const h = Math.max(1, Math.round(r.height))
+      /* Backing store at device resolution (capped at 2): the sheet is 1px
+         strokes, and a 1x store on a HiDPI screen upsamples them into blur.
+         Capped because an uncapped 4K-plus-retina store is a lot of canvas for
+         a background texture. contourDrawLines reads the scale back off the
+         canvas dimensions, so nothing else has to know about it. */
+      const ratio = (typeof window !== 'undefined'
+        && typeof window.devicePixelRatio === 'number'
+        && window.devicePixelRatio > 0) ? window.devicePixelRatio : 1
+      const dpr = Math.min(2, ratio)
+      if (contourWorker !== null) {
+        const changed = contourGeom === null || contourGeom.w !== w || contourGeom.h !== h || contourGeom.dpr !== dpr
+        contourGeom = {w,h,dpr}
+        if (contourLineCv) { contourLineCv.style.width = w + 'px'; contourLineCv.style.height = h + 'px' }
+        return changed
+      }
+      const bw = Math.max(1, Math.round(w * dpr))
+      const bh = Math.max(1, Math.round(h * dpr))
+      if (contourGeom !== null && contourGeom.w === w && contourGeom.h === h
+        && (contourLineCv === null || (contourLineCv.width === bw && contourLineCv.height === bh))) return false
+      contourResetTrail(false)
+      contourBuild(w, h)
+      if (contourLineCv !== null) {
+        contourLineCv.width = bw
+        contourLineCv.height = bh
+        contourLineCv.style.width = w + 'px'
+        contourLineCv.style.height = h + 'px'
+      }
+      return true
+    }
+
+    /* One chain per run. The refresh inside the frame can reenter this loop from
+       the worker-failure path (contourWorkerFail -> contourTeardown -> syncContour
+       -> contourStartLoop) and queue the next frame while this callback is still
+       executing; the stamp lets the tail notice that and keep its hands off,
+       instead of stranding a second chain that no later teardown can cancel. */
+    let contourLoopGen = 0
+    const contourFrame = () => {
+      const gen = contourLoopGen
+      if (contourWrap === null) {
+        contourRaf = null
+        return
+      }
+      // Stop the loop entirely when animation is off: an "off" switch must cost
+      // nothing, not merely skip work inside a still-running rAF.
+      if (!contourWantsAnim()) {
+        contourRaf = null
+        contourApplySwitches()
+        return
+      }
+      const now = (typeof performance !== 'undefined' && typeof performance.now === 'function')
+        ? performance.now() : Date.now()
+      /* Field pass, throttled: this is the expensive part (~4.4 ms measured for the
+         field alone). The interval also respects the measured cost of the last
+         refresh, which only binds on the synchronous painter — see CONTOUR_DUTY. */
+      const fps = contourFieldFps()
+      const interval = Math.max(1000 / fps, contourLastCost > 0 ? contourLastCost / CONTOUR_DUTY : 0)
+      if (contourLastField < 0 || now - contourLastField >= interval) {
+        /* Always advance by ONE NOMINAL FRAME. A delayed rAF must not catch up by
+           applying its whole wall-clock gap: that makes the extracted contour jump
+           and creates a visible twitch. The animation resumes smoothly instead of
+           teleporting after a scroll, resize or busy main-thread interval — and with
+           the duty cycle above, "resumes smoothly" is the slow path too, rather than
+           a stall followed by a jump. */
+        contourLastField = now
+        contourPhase += CONTOUR_PHASE_STEP * readContourSpeed() // speed changes drift, not refresh rate
+        contourRefresh(true)
+        contourLastCost = ((typeof performance !== 'undefined' && typeof performance.now === 'function')
+          ? performance.now() : Date.now()) - now
+      }
+      if (gen !== contourLoopGen) return
+      contourRaf = (typeof requestAnimationFrame === 'function') ? requestAnimationFrame(contourFrame) : null
+    }
+
+    const contourStartLoop = () => {
+      if (contourRaf !== null) return
+      if (typeof requestAnimationFrame !== 'function') return
+      if (!contourWantsAnim()) return
+      contourLastField = -1
+      contourLoopGen += 1
+      contourRaf = requestAnimationFrame(contourFrame)
+    }
+    const contourStopLoop = () => {
+      contourLoopGen += 1
+      if (contourRaf !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(contourRaf)
+      contourRaf = null
+      contourSyncTrail(false)
+    }
+
+    const contourTeardown = () => {
+      contourResetTrail(false)
+      contourStopLoop()
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onContourEnvironmentChange)
+      }
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('blur', onContourEnvironmentChange)
+      }
+      if (contourMotionQuery !== null && typeof contourMotionQuery.removeEventListener === 'function') {
+        contourMotionQuery.removeEventListener('change', onContourEnvironmentChange)
+      }
+      contourMotionQuery = null
+      if (contourResolutionQuery !== null && typeof contourResolutionQuery.removeEventListener === 'function') {
+        contourResolutionQuery.removeEventListener('change', onContourResolutionChange)
+      }
+      contourResolutionQuery = null
+      contourDisposeWorker()
+      if (contourRo !== null) {
+        contourRo.disconnect()
+        contourRo = null
+      }
+      if (contourWrap !== null && contourWrap.parentNode) contourWrap.parentNode.removeChild(contourWrap)
+      contourWrap = null
+      contourLineCv = null
+      contourHost = null
+      contourPaths = []
+      contourField = null
+      contourGeom = null
+      /* Restart the morph clock too. The accept-or-reroll validator evaluates every
+         candidate at phase 0, which seeds the field's temporal blend (previous=F0);
+         if the sheet remounted later with phase far ahead, the first live frame
+         would blend 65% of that phase-0 snapshot into the current field and the
+         landscape would visibly snap backwards before resuming. A fresh mount at
+         phase 0 has no such transient — which is exactly what this restores. */
+      contourPhase = 0
+      /* A scroll pause engaged when the layer died must not outlive it: a remount
+         would come up gated by contourWantsAnim's paused check with no scrollend
+         ever coming to lift it (the scrolled element may itself be gone), so the
+         sheet would render but never morph until the user scrolled again. The
+         pending timer goes with the flags. */
+      if (contourScrollTimer !== null && typeof clearTimeout === 'function') clearTimeout(contourScrollTimer)
+      contourScrollTimer = null
+      contourScrollPaused = false
+      contourResizePending = false
+      // Nothing is drawn any more, so the next mount must re-apply the switch rather
+      // than trust a signature describing a canvas that no longer exists.
+      contourSwitchSig = ''
+    }
+
+    /* Reconcile the animation switch against what is currently on screen.
+       Separated from mounting because the two have very different costs and very
+       different triggers: mounting needs layout reads, while this only needs to run
+       when the switch actually changed. The last applied state is cached so the
+       common case (called from a subtree MutationObserver, i.e. on every streaming
+       token) is a single string compare. */
+    const contourApplySwitches = () => {
+      const anim = contourWantsAnim()
+      const trail = anim && contourHost !== null && isContourTrailOn()
+      const sig = (anim ? 'a' : '-') + (trail ? 't' : '-')
+      if (sig === contourSwitchSig) return
+      contourSwitchSig = sig
+      contourSyncTrail(trail)
+      // Animation just switched off: redraw once from the current phase so the
+      // static sheet is a complete picture rather than a half-updated frame.
+      if (!anim && contourWrap !== null && contourGeom !== null) contourRefresh(false)
+      if (anim) contourStartLoop()
+      else contourStopLoop()
+    }
+
+    /** Build/refresh/remove the layer to match the switches and the current page. */
+    const syncContour = () => {
+      const choice = readContourRenderer()
+      if (choice !== contourBackendChoice) {
+        contourTeardown()
+        contourWorkerFailed = false
+        contourBackendChoice = choice
+      }
+      const on = isEnabled() && isContourOn()
+      if (!on) {
+        if (contourWrap !== null) contourTeardown()
+        contourSwitchSig = ''
+        return
+      }
+      /* Fast path for the ALREADY-MOUNTED case. This runs from a subtree
+         MutationObserver, so the common case must not touch layout: skipping
+         findAppFrame() here is what avoids forcing a synchronous reflow on every
+         mutation. Note it skips only the mount work — the switch reconciliation
+         below still runs, because that is how a settings toggle takes effect while
+         the layer is already on screen. */
+      const attached = contourWrap !== null && contourHost !== null
+        && contourWrap.parentNode === contourHost && contourHost.isConnected
+      if (!attached) {
+        const host = findAppFrame()
+        if (host === null) {
+          // The frame is not on screen yet (very early boot): a later mutation will
+          // bring us back here rather than the layer never mounting.
+          if (contourWrap !== null) contourTeardown()
+          contourSwitchSig = ''
+          /* ...but "not yet" and "never" call for different fixes, and from here
+             they are indistinguishable without saying so. Only warn once a column
+             exists: that means the shell HAS rendered, so a missing frame is a
+             locator break rather than boot timing — which is exactly the state
+             issue #45 shipped in, with a clean console. */
+          if (!contourFrameWarned && document.querySelector('[class$="_centerCol"], [class*="_centerCol "]') !== null) {
+            contourFrameWarned = true
+            try {
+              console.warn('[dsh-theme-endfield:contour] the layout column is on screen but no ancestor with a layout box could be used as the app frame; the contour layer stays unmounted. The DSH shell probably changed its wrapper structure — the layer needs an ancestor that renders a box (not display:contents) and is position:relative.')
+            } catch (e) { /* logging is never load-bearing */ }
+          }
+          return
+        }
+        if (contourWrap !== null && contourHost !== host) contourTeardown()
+        if (contourWrap === null) {
+          const wrap = document.createElement('div')
+          wrap.setAttribute('data-endfield-contour', '')
+          wrap.setAttribute('aria-hidden', 'true')
+          const line = document.createElement('canvas')
+          line.setAttribute('data-endfield-contour-lines', '')
+          wrap.appendChild(line)
+          contourLineCv = line
+          // First child: keeps the layer at the bottom of the frame's paint order.
+          if (host.firstChild) host.insertBefore(wrap, host.firstChild)
+          else host.appendChild(wrap)
+          contourWrap = wrap
+          contourHost = host
+          document.addEventListener('visibilitychange', onContourEnvironmentChange)
+          if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            window.addEventListener('blur', onContourEnvironmentChange)
+          }
+          if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+            contourMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+            if (typeof contourMotionQuery.addEventListener === 'function') {
+              contourMotionQuery.addEventListener('change', onContourEnvironmentChange)
+            }
+            contourResolutionQuery = window.matchMedia('(resolution)')
+            if (typeof contourResolutionQuery.addEventListener === 'function') {
+              contourResolutionQuery.addEventListener('change', onContourResolutionChange)
+            }
+          }
+          contourStartWorker(line)
+          wrap.setAttribute('data-endfield-renderer', contourWorker ? 'starting' : 'main-canvas2d')
+          if (contourWorkerFailed) wrap.setAttribute('data-endfield-renderer-reason', 'worker unavailable; main Canvas2D fallback')
+          contourSizeTo(host)
+          contourRefresh(true)
+          // A fresh mount has drawn nothing switch-specific yet, so force the
+          // reconciliation below to run rather than trusting a stale signature.
+          contourSwitchSig = ''
+          if (typeof ResizeObserver !== 'undefined') {
+            contourRo = new ResizeObserver(() => {
+              if (contourHost === null) return
+              if (contourScrollPaused) {
+                contourResizePending = true
+                return
+              }
+              if (contourSizeTo(contourHost)) {
+                contourRefresh(true)
+              }
+            })
+            contourRo.observe(host)
+          }
+        }
+      }
+      contourApplySwitches()
+    }
+
+    /* Colour scheme changes are a token flip on <body>, not a resize, so the
+       stroke colour has to be re-derived when the attribute changes.
+       The palette is a CLASS on the same element and has exactly the same
+       consequence for the canvas, so one observer watches both: 'class' is added to
+       the filter rather than building a second observer. This is also what makes a
+       palette change in ANOTHER tab (or a browser restoring the class) repaint the
+       sheet, not just a click in this tab's settings panel. */
+    let contourSchemeObserver = null
+    /* Deferred install for the same early-boot reason as the page observer above:
+       body may not exist at apply() time, and a missed install here would leave a
+       later-mounted sheet stuck on its first colour across a scheme flip. */
+    const installContourSchemeObserver = () => {
+      if (contourSchemeObserver !== null) return
+      if (typeof MutationObserver === 'undefined' || typeof document === 'undefined' || document.body === null) return
+      contourSchemeObserver = new MutationObserver(() => {
+        if (contourWrap === null) return
+        contourRefresh(false)
+      })
+      contourSchemeObserver.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme', 'class'] })
+    }
+    const contourSchemeObserverLate = () => {
+      installContourSchemeObserver()
+      // Catch up: the scheme may have settled while the observer was absent.
+      if (contourSchemeObserver !== null && contourWrap !== null) contourRefresh(false)
+    }
+    if (typeof document !== 'undefined' && document.body !== null) installContourSchemeObserver()
+    else if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('DOMContentLoaded', contourSchemeObserverLate, { once: true })
+    }
+    // Let the page observer declared above re-attach the layer as the app renders.
+    contourSyncHook = syncContour
+    /* BEGIN GENERATED CONTOUR WORKER */
+    const CONTOUR_WORKER_SOURCE = "/* Dedicated contour worker. Kernel is extracted from client.js by the build script.\n * MIT; original terrain Copyright (c) 2026 ymh0000123. */\nconst CONTOUR_STEP = 6, CONTOUR_LEVELS = 20, CONTOUR_SPAN = 1.45\nconst CONTOUR_MIN_LEN = 40, CONTOUR_MIN_RING_BOX = 21\nconst CONTOUR_KEEP_LEN = CONTOUR_MIN_LEN * 1.35, CONTOUR_KEEP_RING = CONTOUR_MIN_RING_BOX * 1.5\nconst CONTOUR_MIN_CROSSINGS = 3\n/* The kernel's own constants. The build script extracts FUNCTIONS only, so anything\n   contourBuild / contourBuildCandidate / contourDrawLines close over has to be mirrored\n   here by hand: the grid cap and the bump-radius floor, plus the Chaikin pass budget\n   `smoothPath` reads. A missing name is a ReferenceError inside the worker. */\nconst CONTOUR_MAX_CELLS = 60000, CONTOUR_MIN_BUMPSAMPLES = 4\nconst CONTOUR_SMOOTH_FULL = 8000, CONTOUR_SMOOTH_LIMIT = 20000\nconst CONTOUR_MIN_INK = 80\n/* Viewport-adaptive density (see src/client/20-contour.js): contourBuildCandidate,\n   contourCoverageScore and contourExtract all call these, so the mirrored names\n   have to come across or the worker throws at its first frame. The expressions are\n   identical to the kernel's. */\nconst CONTOUR_DENSITY_ANCHOR = 640\nconst contourMinSide = (w, h) => {\n  return Math.min(w, h)\n}\nconst contourDensityT = (w, h) => {\n  return Math.max(0, Math.min(1,\n    (contourMinSide(w, h) - 320) / (CONTOUR_DENSITY_ANCHOR - 320)))\n}\nconst contourLevelsFor = (w, h) => {\n  const t = contourDensityT(w, h)\n  return Math.max(6, Math.round(10 + t * (CONTOUR_LEVELS - 10)))\n}\nconst contourBumpsFor = (w, h) => {\n  const t = contourDensityT(w, h)\n  return Math.max(6, Math.round(10 + t * (22 - 10)))\n}\nlet contourSeed = 1, contourField = null, contourGeom = null, contourPaths = []\nlet contourLineCv = null, canvas = null, painter = null, stroke = 'rgba(0,0,0,0)', rasterizer = null\nconst contourStroke = () => stroke\nconst contourRng = (seed) => {\n      let a = seed >>> 0\n      return () => {\n        a = (a + 0x6D2B79F5) >>> 0\n        let t = Math.imul(a ^ (a >>> 15), 1 | a)\n        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t\n        return ((t ^ (t >>> 14)) >>> 0) / 4294967296\n      }\n    }\nconst contourStepFor = (w, h) => {\n      let step = CONTOUR_STEP\n      const cells = (s) => (Math.ceil(w / s) + 1) * (Math.ceil(h / s) + 1)\n      while (step < 40 && cells(step) > CONTOUR_MAX_CELLS) step += 1\n      return step\n    }\nconst contourOverlayTrail = (field, points, now) => {\n      const { cols, rows, step, F } = field\n      // A smooth Gaussian is added AFTER the ambient smoothing/EMA. It never\n      // enters previous, so it responds immediately and leaves no temporal ghost.\n      // 28 CSS px approximates the original 26 px kernel after spatial smoothing.\n      const sigma = 28, radius = sigma * Math.sqrt(2 * 6.76)\n      const inv = 1 / (2 * sigma * sigma)\n      for (let rank = 0; rank < points.length; rank++) {\n        const point = points[points.length - 1 - rank]\n        const age = now - point.t\n        if (age < 0 || age > 2700) continue\n        const quota = rank === 0 ? .9 : .6 * .2 * Math.pow(.8, rank - 1)\n        const amplitude = quota * Math.exp(-age / 900)\n        const i0 = Math.max(0, Math.floor((point.x - radius) / step))\n        const i1 = Math.min(cols - 1, Math.ceil((point.x + radius) / step))\n        const j0 = Math.max(0, Math.floor((point.y - radius) / step))\n        const j1 = Math.min(rows - 1, Math.ceil((point.y + radius) / step))\n        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {\n          const q = ((i * step - point.x) ** 2 + (j * step - point.y) ** 2) * inv\n          if (q >= 6.76) continue\n          const t = Math.max(0, (q - 4.8) / (6.76 - 4.8))\n          F[j * cols + i] += amplitude * Math.exp(-q) * (1 - t * t * (3 - 2 * t))\n        }\n      }\n    }\nconst contourBuild = (w, h) => {\n      /* ACCEPT-OR-REROLL. A random layout is not automatically a GOOD layout, and\n         this is the concrete lesson from making the seed per-load: the old fixed\n         seed had silently guaranteed a well-spread field, and once real randomness\n         arrived, some layouts left regions with no contour lines at all. Measured on\n         the 8x5 coverage grid (\"near-empty\" = under 0.6% ink):\n             independent uniform placement   5 failures in 12 seeds (up to 3 cells)\n             stratified placement alone      6 failures in 24 seeds (down to 0.00%)\n         Stratification fixes clumping but cannot fix the real mechanism: lines\n         appear only where the field CROSSES one of the 21 fixed levels, so a region\n         that is locally flat between two levels is blank no matter how the bumps\n         sit. Forcing a gradient steep enough to guarantee a crossing per cell would\n         take ~9.5 parallel lines across the width, which reads as stripes, not\n         terrain -- so distorting the field is the wrong lever.\n         Instead the candidate layout is CHECKED against the same invariant the test\n         asserts, and rejected if it fails. Each attempt is cheap (one field\n         evaluation on a coarse grid, no extraction, no drawing) and bounded, so the\n         worst case is a handful of evaluations at mount/resize time only.\n\n         The two halves are BOTH load-bearing, which was verified rather than\n         assumed -- with the validator in place but placement reverted to uniform,\n         4 of 8 loads exhausted the 12-attempt cap and shipped a fallback layout\n         (one run in four still rendered a blank cell). Stratification is what makes\n         an acceptable layout the common case: mean 2.5 candidates, max 6, never at\n         the cap. Validation is what makes it a guarantee. */\n      const attempts = 32\n      const step = contourStepFor(w, h)\n      let best = null\n      for (let attempt = 0; attempt < attempts; attempt++) {\n        const cand = contourBuildCandidate(w, h, attempt, step)\n        const score = contourCoverageScore(cand, w, h)\n        /* Prefer more crossing bands, then more ink in the thinnest region. The\n           tiebreak only matters if every attempt fails validation and the best of the\n           32 ships — measured at 0 of 200 seeds with the floor in place. */\n        if (best === null || score.worst > best.score.worst\n          || (score.worst === best.score.worst && score.ink > best.score.ink)) best = { cand, score }\n        // Comfortably above the 0.6%-ink failure line, in field terms: every cell\n        // must contain a spread of values wider than one level gap, so at least one\n        // level is guaranteed to cross it.\n        if (score.ok) break\n      }\n      contourField = best.cand.field\n      contourGeom = { w, h, cols: best.cand.cols, rows: best.cand.rows, step }\n    }\nconst contourBuildCandidate = (w, h, salt, step) => {\n      const cols = Math.ceil(w / step) + 1\n      const rows = Math.ceil(h / step) + 1\n      /* Bump count adapts to the viewport -- see the note on VIEWPORT-ADAPTIVE\n         DENSITY. At or above the 640px short side this is the shipped 22, and a\n         narrow frame gets fewer islands so they stay separated instead of\n         stacking into bullseyes. */\n      const K = contourBumpsFor(w, h)\n      const rnd = contourRng((contourSeed + salt * 0x9E3779B1) >>> 0)\n      const m = Math.min(w, h)\n      const bx = new Float32Array(K), by = new Float32Array(K)\n      const ba = new Float32Array(K), bs = new Float32Array(K)\n      const dx = new Float32Array(K), dy = new Float32Array(K)\n      /* STRATIFIED placement, not independent uniform draws.\n\n         Uniform sampling clumps: measured over 12 random seeds it left up to 3\n         near-empty cells. Jittered grid instead -- the viewport is cut into a\n         near-square lattice of at least K cells and each bump is placed at a random\n         point inside its own cell. That keeps placement random while making a large\n         empty patch geometrically impossible. Cells are ordered by a Fisher-Yates\n         shuffle so the bump INDEX carries no positional bias: index drives\n         amplitude, radius and drift below, and walking cells in raster order would\n         correlate \"left side of the screen\" with \"first sizes drawn\".\n         The lattice spans the same -0.1..1.1 over-scan as before, so islands are\n         still cut by the viewport edges rather than all sitting fully inside. */\n      const gx = Math.max(1, Math.round(Math.sqrt(K * (w / Math.max(1, h)))))\n      const gy = Math.max(1, Math.ceil(K / gx))\n      const cells = []\n      for (let j = 0; j < gy; j++) for (let i = 0; i < gx; i++) cells.push(i + j * gx)\n      for (let i = cells.length - 1; i > 0; i--) {\n        const j = Math.floor(rnd() * (i + 1))\n        const t = cells[i]; cells[i] = cells[j]; cells[j] = t\n      }\n      const spanX = 1.2 * w, spanY = 1.2 * h\n      for (let k = 0; k < K; k++) {\n        const cell = cells[k % cells.length]\n        const ci = cell % gx\n        const cj = Math.floor(cell / gx)\n        // Random point inside this cell, in the over-scanned -0.1..1.1 space.\n        bx[k] = -0.1 * w + ((ci + rnd()) / gx) * spanX\n        by[k] = -0.1 * h + ((cj + rnd()) / gy) * spanY\n        // Mixed sign gives peaks AND basins; equal signs would read as one blob.\n        ba[k] = (rnd() < 0.5 ? -1 : 1) * (0.6 + rnd() * 0.9)\n        /* Radius: relative to the frame for the shipped look, but never below\n           CONTOUR_MIN_BUMPSAMPLES grid samples or the field aliases — see the note on\n           that constant. This floor is the fix for the tangled/piled-up lines. */\n        bs[k] = Math.max(step * CONTOUR_MIN_BUMPSAMPLES, (0.05 + rnd() * 0.09) * m)\n        dx[k] = rnd() * 2 - 1\n        dy[k] = rnd() * 2 - 1\n      }\n      /* Base undulation: three long, low-amplitude sine ridges spanning the whole\n         viewport. Reason this exists, from reviewing the first render: a sum of\n         gaussians decays to EXACTLY zero between islands, so the field there is\n         perfectly flat, no level ever crosses it, and the result had large blank\n         patches that exposed the construction. Real terrain has no such voids. The\n         ridges are far too gentle to create islands of their own — they just tilt\n         the whole sheet enough that contour lines keep running through the gaps,\n         which is what turns isolated bullseyes into one continuous landscape. */\n      const W2 = new Float32Array(9)\n      for (let i = 0; i < 3; i++) {\n        W2[i * 3] = (0.35 + rnd() * 0.5) * (Math.PI * 2) / Math.max(1, w)  // x freq\n        W2[i * 3 + 1] = (0.35 + rnd() * 0.5) * (Math.PI * 2) / Math.max(1, h) // y freq\n        W2[i * 3 + 2] = rnd() * Math.PI * 2                                 // phase\n      }\n      const hCount = (cols - 1) * rows\n      const eCount = hCount + cols * (rows - 1)\n      const field = {\n        cols, rows, step, K, bx, by, ba, bs, dx, dy, hCount, W2,\n        F: new Float32Array(cols * rows),\n        previous: new Float32Array(cols * rows),\n        hasPrevious: false,\n        smooth: new Float32Array(cols * rows),\n        // Exact row-block bounds include both rows and the shared right vertex.\n        // They reject empty regions without changing retained cells or path order.\n        blockCols: Math.ceil((cols - 1) / 16),\n        blockMin: new Float32Array(Math.ceil((cols - 1) / 16) * (rows - 1)),\n        blockMax: new Float32Array(Math.ceil((cols - 1) / 16) * (rows - 1)),\n        boundsReady: false,\n        ex: new Float32Array(eCount),\n        ey: new Float32Array(eCount),\n        es: new Int32Array(eCount).fill(-1),\n        n1: new Int32Array(eCount).fill(-1),\n        n2: new Int32Array(eCount).fill(-1),\n        seen: new Int32Array(eCount).fill(-1),\n        touched: new Int32Array(eCount),\n        seq: 0,\n      }\n      return { field, cols, rows }\n    }\nconst contourCoverageScore = (cand, w, h) => {\n      const f = cand.field\n      // Evaluate at phase 0: the accepted layout must be sound as first painted.\n      const prev = contourField\n      contourField = f\n      contourEvaluate(0)\n      contourField = prev\n      const { cols, rows, F } = f\n      const GX = 8, GY = 5\n      const span = CONTOUR_SPAN\n      /* Judge against the density this viewport will actually DRAW, not the\n         shipped constant: a narrow frame extracts fewer levels, so its per-quad\n         incidence count is proportionally smaller. Scoring it on CONTOUR_LEVELS\n         would demand 2x the ink of a 10-level sheet and push the re-roll loop to\n         its cap on every small window. */\n      const levelStep = (span * 2) / contourLevelsFor(w, h)\n      let worst = Infinity\n      let ok = true\n      let ink = Infinity\n      for (let gy = 0; gy < GY; gy++) {\n        for (let gx = 0; gx < GX; gx++) {\n          const i0 = Math.floor(gx * (cols - 1) / GX), i1 = Math.ceil((gx + 1) * (cols - 1) / GX)\n          const j0 = Math.floor(gy * (rows - 1) / GY), j1 = Math.ceil((gy + 1) * (rows - 1) / GY)\n          let mn = Infinity, mx = -Infinity\n          /* The ink proxy is accumulated over the QUADS of this region, in the same\n             walk that takes its min/max — see CONTOUR_MIN_INK. */\n          let regionInk = 0\n          for (let j = j0; j <= j1 && j < rows; j++) {\n            const row = j * cols\n            for (let i = i0; i <= i1 && i < cols; i++) {\n              const v = F[row + i]\n              if (v < mn) mn = v\n              if (v > mx) mx = v\n              if (j < j1 && j < rows - 1 && i < i1 && i < cols - 1) {\n                const a = v, b = F[row + i + 1]\n                const c = F[row + cols + i], d = F[row + cols + i + 1]\n                let qmn = a < b ? a : b, qmx = a > b ? a : b\n                if (c < qmn) qmn = c; if (c > qmx) qmx = c\n                if (d < qmn) qmn = d; if (d > qmx) qmx = d\n                if (qmn < -span) qmn = -span\n                if (qmx > span) qmx = span\n                if (qmx > qmn) regionInk += Math.floor(qmx / levelStep) - Math.ceil(qmn / levelStep) + 1\n              }\n            }\n          }\n          // Clamp to the drawn level range: values beyond +/-SPAN produce no lines.\n          const lo = Math.max(mn, -span), hi = Math.min(mx, span)\n          // How many level boundaries fall inside this cell's clamped range.\n          const crossings = hi <= lo ? 0\n            : Math.floor(hi / levelStep) - Math.ceil(lo / levelStep) + 1\n          if (crossings < worst) worst = crossings\n          if (crossings < CONTOUR_MIN_CROSSINGS) ok = false\n          if (regionInk < ink) ink = regionInk\n          if (regionInk < CONTOUR_MIN_INK) ok = false\n        }\n      }\n      return { ok, worst, ink }\n    }\nconst contourEvaluate = (phase) => {\n      const f = contourField\n      if (f !== null) f.boundsReady = false\n      if (f === null) return\n      const { cols, rows, step, K, bx, by, ba, bs, dx, dy, F, W2 } = f\n      /* Seed the sheet with the base undulation instead of zero, so the gaps\n         between islands still have a gradient for the levels to cross. Separable\n         evaluation: sin(a+b) is expanded so the y term is computed once per row\n         rather than once per cell, which keeps this pass cheap. */\n      const BASE = 0.62\n      for (let i = 0; i < 3; i++) {\n        const fx = W2[i * 3], fy = W2[i * 3 + 1], ph = W2[i * 3 + 2] + phase * 0.11\n        const amp = BASE / 3\n        for (let j = 0; j < rows; j++) {\n          const yb = fy * (j * step) + ph\n          const sy = Math.sin(yb), cy2 = Math.cos(yb)\n          const row = j * cols\n          for (let c2 = 0; c2 < cols; c2++) {\n            const xb = fx * (c2 * step)\n            // sin(xb + yb) without a per-cell sin() of the sum\n            const v = Math.sin(xb) * cy2 + Math.cos(xb) * sy\n            if (i === 0) F[row + c2] = amp * v\n            else F[row + c2] += amp * v\n          }\n        }\n      }\n      for (let k = 0; k < K; k++) {\n        const s = bs[k]\n        const amp = s * 0.55\n        const cx = bx[k] + Math.sin(phase * dx[k] + k * 1.7) * amp\n        const cy = by[k] + Math.cos(phase * dy[k] + k * 2.3) * amp\n        const a = ba[k]\n        const inv = 1 / (2 * s * s)\n        const rad = 2.6 * s\n        let i0 = Math.floor((cx - rad) / step)\n        let i1 = Math.ceil((cx + rad) / step)\n        let j0 = Math.floor((cy - rad) / step)\n        let j1 = Math.ceil((cy + rad) / step)\n        if (i0 < 0) i0 = 0\n        if (j0 < 0) j0 = 0\n        if (i1 > cols - 1) i1 = cols - 1\n        if (j1 > rows - 1) j1 = rows - 1\n        for (let j = j0; j <= j1; j++) {\n          const ddy = j * step - cy\n          const dy2 = ddy * ddy\n          const row = j * cols\n          for (let i = i0; i <= i1; i++) {\n            const ddx = i * step - cx\n            const q = (ddx * ddx + dy2) * inv\n            if (q < 6.76) {\n              let weight = Math.exp(-q)\n              if (q > 4.8) {\n                const t = (q - 4.8) / (6.76 - 4.8)\n                const fade = 1 - t * t * (3 - 2 * t)\n                weight *= fade\n              }\n              F[row + i] += a * weight\n            }\n          }\n        }\n      }\n      const smooth = f.smooth\n      for (let pass = 0; pass < 5; pass++) {\n        for (let j = 0; j < rows; j++) {\n          const row = j * cols\n          for (let i = 0; i < cols; i++) {\n            const left = F[row + Math.max(0, i - 1)]\n            const center = F[row + i]\n            const right = F[row + Math.min(cols - 1, i + 1)]\n            smooth[row + i] = (left + 2 * center + right) * 0.25\n          }\n        }\n        for (let j = 0; j < rows; j++) {\n          const row = j * cols\n          const up = Math.max(0, j - 1) * cols\n          const down = Math.min(rows - 1, j + 1) * cols\n          for (let i = 0; i < cols; i++) {\n            F[row + i] = (smooth[up + i] + 2 * smooth[row + i] + smooth[down + i]) * 0.25\n          }\n        }\n      }\n      /* Track the field continuously between animation samples. Marching squares\n         can change an entire path at once when a saddle crosses a level; blending\n         the sampled field keeps that topology change from appearing as a twitch. */\n      if (f.hasPrevious && f.previous !== undefined) {\n        for (let i = 0; i < F.length; i++) {\n          f.previous[i] = f.previous[i] * 0.65 + F[i] * 0.35\n          F[i] = f.previous[i]\n        }\n      } else if (f.previous !== undefined) {\n        f.previous.set(F)\n      }\n      f.hasPrevious = true\n    }\nconst contourExtractLevel = (L, out) => {\n      const f = contourField\n      const { cols, rows, step, F, ex, ey, es, n1, n2, seen, touched, hCount } = f\n      const st = ++f.seq\n      let tn = 0\n      const pt = (id, i0, j0, i1, j1) => {\n        if (es[id] === st) return id\n        const a = F[j0 * cols + i0]\n        const b = F[j1 * cols + i1]\n        let t = (L - a) / (b - a)\n        if (!(t >= 0)) t = 0\n        else if (t > 1) t = 1\n        ex[id] = (i0 + (i1 - i0) * t) * step\n        ey[id] = (j0 + (j1 - j0) * t) * step\n        es[id] = st\n        n1[id] = -1\n        n2[id] = -1\n        touched[tn++] = id\n        return id\n      }\n      const link = (a, b) => {\n        if (n1[a] < 0) n1[a] = b\n        else if (n2[a] < 0) n2[a] = b\n        if (n1[b] < 0) n1[b] = a\n        else if (n2[b] < 0) n2[b] = a\n      }\n      for (let j = 0; j < rows - 1; j++) {\n        const row = j * cols\n        for (let i = 0; i < cols - 1; i++) {\n          if (f.boundsReady && i % 16 === 0) {\n            const block = j * f.blockCols + Math.floor(i / 16)\n            if (L <= f.blockMin[block] || L > f.blockMax[block]) {\n              i = Math.min(i + 16, cols - 1) - 1\n              continue\n            }\n          }\n          const p0 = row + i\n          const p1 = p0 + 1\n          const p3 = p0 + cols\n          const p2 = p3 + 1\n          const v0 = F[p0], v1 = F[p1], v2 = F[p2], v3 = F[p3]\n          let mn = v0, mx = v0\n          if (v1 < mn) mn = v1; else if (v1 > mx) mx = v1\n          if (v2 < mn) mn = v2; else if (v2 > mx) mx = v2\n          if (v3 < mn) mn = v3; else if (v3 > mx) mx = v3\n          // Whole cell on one side of the level: nothing crosses it.\n          if (L <= mn || L > mx) continue\n          const idx = (v0 > L ? 1 : 0) | (v1 > L ? 2 : 0) | (v2 > L ? 4 : 0) | (v3 > L ? 8 : 0)\n          const T = () => pt(j * (cols - 1) + i, i, j, i + 1, j)\n          const B = () => pt((j + 1) * (cols - 1) + i, i, j + 1, i + 1, j + 1)\n          const Le = () => pt(hCount + j * cols + i, i, j, i, j + 1)\n          const Ri = () => pt(hCount + j * cols + i + 1, i + 1, j, i + 1, j + 1)\n          switch (idx) {\n            case 1: case 14: link(T(), Le()); break\n            case 2: case 13: link(T(), Ri()); break\n            case 3: case 12: link(Le(), Ri()); break\n            case 4: case 11: link(Ri(), B()); break\n            case 6: case 9: link(T(), B()); break\n            case 7: case 8: link(Le(), B()); break\n            // Ambiguous saddles use the bilinear asymptotic decider. The sign of\n            // a*c-b*d selects whether the diagonal high/low regions are connected;\n            // using the cell average alone is wrong when opposite corners differ in\n            // magnitude and produces the long V-shaped joins seen in the render.\n            case 5: {\n              const a = v0 - L, b = v1 - L, c = v2 - L, d = v3 - L\n              const saddle = a * c - b * d\n              if (saddle > 0) { link(T(), Ri()); link(Le(), B()) }\n              else { link(T(), Le()); link(Ri(), B()) }\n              break\n            }\n            case 10: {\n              const a = v0 - L, b = v1 - L, c = v2 - L, d = v3 - L\n              const saddle = a * c - b * d\n              if (saddle < 0) { link(T(), Le()); link(Ri(), B()) }\n              else { link(T(), Ri()); link(Le(), B()) }\n              break\n            }\n          }\n        }\n      }\n      const walk = (start) => {\n        const path = []\n        let cur = start\n        let prev = -1\n        for (;;) {\n          path.push(ex[cur], ey[cur])\n          seen[cur] = st\n          const a = n1[cur]\n          const b = n2[cur]\n          let nx = -1\n          if (a >= 0 && a !== prev && seen[a] !== st) nx = a\n          else if (b >= 0 && b !== prev && seen[b] !== st) nx = b\n          if (nx < 0) {\n            // Closed loop: step back onto the first point so the ring has no gap.\n            if ((a === start || b === start) && path.length > 4) path.push(ex[start], ey[start])\n            break\n          }\n          prev = cur\n          cur = nx\n        }\n        return path\n      }\n      /* Reject debris before it reaches the draw list. Judged on the path's\n         ON-CANVAS geometry, so an off-grid sliver with no visible pixels is\n         dropped even when its raw length looks respectable. See the note on\n         CONTOUR_MIN_LEN / CONTOUR_MIN_RING_BOX for the measurements behind both\n         thresholds. */\n      const W = contourGeom !== null ? contourGeom.w : 0\n      const H = contourGeom !== null ? contourGeom.h : 0\n      const keep = (p) => {\n        if (p.length < 8) return false\n        // Visible length, plus the bounding box of the part actually on screen.\n        let vis = 0\n        let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity\n        let seenIn = false\n        for (let k = 0; k < p.length; k += 2) {\n          const x = p[k], y = p[k + 1]\n          const inside = x >= 0 && x <= W && y >= 0 && y <= H\n          if (inside) {\n            seenIn = true\n            if (x < minx) minx = x\n            if (x > maxx) maxx = x\n            if (y < miny) miny = y\n            if (y > maxy) maxy = y\n          }\n          if (k >= 2) {\n            const px2 = p[k - 2], py2 = p[k - 1]\n            const prevIn = px2 >= 0 && px2 <= W && py2 >= 0 && py2 <= H\n            if (inside && prevIn) {\n              const dx = x - px2, dy = y - py2\n              vis += Math.sqrt(dx * dx + dy * dy)\n            }\n          }\n        }\n        if (!seenIn) return false            // entirely off-canvas: pure debris\n        if (vis < CONTOUR_KEEP_LEN) return false\n        /* A tiny CLOSED ring is an apex bullseye and reads as a dot. Open chains of\n           the same extent are left alone: they are the visible corner of a stroke\n           that continues off-canvas, and clipping one would punch a hole in a line\n           the user can see running to the edge. */\n        const gapx = p[0] - p[p.length - 2]\n        const gapy = p[1] - p[p.length - 1]\n        const closed = (gapx * gapx + gapy * gapy) < 4\n        if (closed && (maxx - minx) < CONTOUR_KEEP_RING\n          && (maxy - miny) < CONTOUR_KEEP_RING) return false\n        return true\n      }\n      /* TANGENCY NEEDLES. Where a level runs nearly TANGENT to the field, the true\n         isoline has a smooth, very high curvature tip. Marching squares interpolates\n         linearly on a 10px grid, so it cannot represent that tip: it emits a hairpin\n         that goes out and comes straight back, with a BASE (the gap between the\n         apex's two neighbours) far narrower than the 1px stroke. Measured on the real\n         output, worst case: apex 6.26px out from a base of 0.831px.\n\n         At that width the outbound and return strokes paint the SAME pixels, so the\n         pair does not read as a narrow valley — only the protruding whisker shows,\n         which is precisely the \"irregular sharp angle\" in issue #3. Smoothing cannot\n         help: the midpoint spline faithfully reproduces a feature that is genuinely\n         in the geometry, so it has to be removed here, at the source.\n\n         The whole hairpin is collapsed (see the note on the merge below). Both tests\n         are required and were measured over 24 frames (152.6k vertices, 1.18Mpx of\n         ink):\n           base < 2px   the stroke cannot resolve it (a 1px line is ~1px wide)\n           turn > 90    it doubles back rather than merely turning a corner\n         That is 0.7 vertices per frame and 0.0037% of total ink -- artifact removal,\n         not thinning. Real narrow features are untouched: turns over 90 degrees have\n         a median base of 4.03px, well clear of the cutoff, and the whole 8-12px base\n         band (29562 vertices) has a p99 turn of only 21.7 degrees. */\n      const deneedle = (p) => {\n        const n = p.length / 2\n        if (n < 4) return p\n        /* Scan first and return the ORIGINAL array when there is nothing to do, so\n           the overwhelmingly common path allocates nothing at 24fps. */\n        let found = false\n        for (let k = 1; k < n - 1; k++) {\n          const bx = p[(k + 1) * 2] - p[(k - 1) * 2]\n          const by = p[(k + 1) * 2 + 1] - p[(k - 1) * 2 + 1]\n          if (bx * bx + by * by >= 4) continue          // base >= 2px: keep\n          const ax = p[k * 2] - p[(k - 1) * 2]\n          const ay = p[k * 2 + 1] - p[(k - 1) * 2 + 1]\n          const cx = p[(k + 1) * 2] - p[k * 2]\n          const cy = p[(k + 1) * 2 + 1] - p[k * 2 + 1]\n          // turn > 90 degrees <=> the two segment vectors point against each other.\n          if (ax * cx + ay * cy < 0) { found = true; break }\n        }\n        if (!found) return p\n        const gx = p[0] - p[(n - 1) * 2]\n        const gy = p[1] - p[(n - 1) * 2 + 1]\n        const closed = (gx * gx + gy * gy) < 4\n        /* COLLAPSE THE WHOLE NEEDLE, not just its tip. Dropping the apex alone leaves\n           the base itself as a real segment, and that was measured to be worse than\n           the disease: a 0.831px stub inherits the reversal as TWO ~78-degree turns\n           (10.20 -> 0.83 -> 10.25px). The apex AND its far neighbour are therefore\n           both consumed, and the surviving previous vertex is pulled onto the base\n           midpoint -- a sub-pixel move (half of at most 2px) that no 1px stroke can\n           show, leaving one smooth vertex where the hairpin was.\n           Each test uses the SURVIVING previous vertex, so a run of needles collapses\n           progressively instead of each test being fooled by a neighbour that is\n           itself about to be consumed. */\n        const q = [p[0], p[1]]\n        let k = 1\n        while (k < n - 1) {\n          const px = q[q.length - 2], py = q[q.length - 1]\n          const bx = p[(k + 1) * 2] - px, by = p[(k + 1) * 2 + 1] - py\n          if (bx * bx + by * by < 4) {\n            const ax = p[k * 2] - px, ay = p[k * 2 + 1] - py\n            const cx = p[(k + 1) * 2] - p[k * 2], cy = p[(k + 1) * 2 + 1] - p[k * 2 + 1]\n            if (ax * cx + ay * cy < 0) {\n              if (k + 1 < n - 1) {\n                q[q.length - 2] = (px + p[(k + 1) * 2]) / 2\n                q[q.length - 1] = (py + p[(k + 1) * 2 + 1]) / 2\n                k += 2\n                continue\n              }\n              // The far neighbour is the final vertex, which must survive to keep an\n              // endpoint (or a ring's closure) intact: consume only the apex.\n              k += 1\n              continue\n            }\n          }\n          q.push(p[k * 2], p[k * 2 + 1])\n          k += 1\n        }\n        q.push(p[(n - 1) * 2], p[(n - 1) * 2 + 1])\n        /* A ring is closed by REPEATING its start vertex, and the merge above may have\n           nudged that start. Re-anchor the repeat so the ring stays exactly closed and\n           both keep() and the cyclic draw path still classify it as one. */\n        if (closed) {\n          q[q.length - 2] = q[0]\n          q[q.length - 1] = q[1]\n        }\n        return q\n      }\n      // Open chains first (they have a free end), then whatever remains is a loop.\n      // Doing it in this order stops a ring being entered mid-way and split in two.\n      for (let k = 0; k < tn; k++) {\n        const id = touched[k]\n        if (seen[id] !== st && n2[id] < 0) {\n          const p = deneedle(walk(id))\n          if (keep(p)) out.push(p)\n        }\n      }\n      for (let k = 0; k < tn; k++) {\n        const id = touched[k]\n        if (seen[id] !== st) {\n          const p = deneedle(walk(id))\n          if (keep(p)) out.push(p)\n        }\n      }\n    }\nconst contourExtract = (phase, trailPoints, trailNow) => {\n      if (contourField === null) return\n      contourEvaluate(phase)\n      if (trailPoints && trailPoints.length) contourOverlayTrail(contourField, trailPoints, trailNow)\n      const f = contourField\n      // One O(cells) range pass is shared by all 21 extraction levels. Scratch\n      // survives across frames; no resolution, smoothing or density is reduced.\n      for (let j = 0; j < f.rows - 1; j++) {\n        const row = j * f.cols\n        for (let block = 0; block < f.blockCols; block++) {\n          const begin = block * 16\n          const end = Math.min(begin + 16, f.cols - 1)\n          let min = Infinity, max = -Infinity\n          for (let i = begin; i <= end; i++) {\n            const a = f.F[row + i], b = f.F[row + f.cols + i]\n            if (a < min) min = a\n            if (a > max) max = a\n            if (b < min) min = b\n            if (b > max) max = b\n          }\n          const k = j * f.blockCols + block\n          f.blockMin[k] = min\n          f.blockMax[k] = max\n        }\n      }\n      f.boundsReady = true\n      contourPaths = []\n      const span = CONTOUR_SPAN\n      /* Level count follows the viewport: the same VIEWPORT-ADAPTIVE DENSITY\n         contourBuildCandidate() laid the bumps out with. At or above the 640px\n         short side this is exactly the shipped loop, so desktop output is\n         unchanged. */\n      const levels = contourLevelsFor(contourGeom.w, contourGeom.h)\n      const stepL = (span * 2) / levels\n      for (let n = 0; n <= levels; n++) {\n        contourExtractLevel(-span + n * stepL, contourPaths)\n      }\n    }\nconst contourDrawLines = () => {\n      if (contourLineCv === null || contourGeom === null) return\n      const ctx = contourLineCv.getContext('2d')\n      if (!ctx) return\n      const { w, h } = contourGeom\n      /* Geometry stays in CSS px; scale the context to the backing store that\n         contourSizeTo sized at (capped) devicePixelRatio, so strokes rasterise\n         at device resolution instead of being upsampled into blur on HiDPI\n         screens. Derived from the canvas itself, and skipped entirely at a 1x\n         store or when the context has no setTransform (the spliced-in test\n         harnesses), so a 1x render is byte-identical to before. */\n      const scale = (w > 0 && typeof contourLineCv.width === 'number' && contourLineCv.width > 0 && contourLineCv.width !== w)\n        ? contourLineCv.width / w : 1\n      if (scale !== 1 && typeof ctx.setTransform === 'function') ctx.setTransform(scale, 0, 0, scale, 0, 0)\n      ctx.clearRect(0, 0, w, h)\n      ctx.strokeStyle = contourStroke()\n      ctx.lineWidth = 1\n      ctx.lineJoin = 'round'\n      /* Marching squares emits one vertex per grid-cell edge. Three Chaikin passes\n         cut local corners before the clamped cubic B-spline rounds broad bends.\n         This reduces angularity without changing the field or adding another\n         extraction pass. Open endpoints remain fixed; closed rings wrap cyclically.\n\n         PASS COUNT IS SIZE-ADAPTIVE: see CONTOUR_SMOOTH_FULL. Every ordinary window\n         keeps three passes; a bigger sheet drops to two and then one. */\n      const smoothPath = (source) => {\n        const count = source.length / 2\n        if (count < 3) return source\n        const closed = (source[0] - source[source.length - 2]) ** 2\n          + (source[1] - source[source.length - 1]) ** 2 < 4\n        /* Flat scratch throughout: the previous shape built one [x, y] array per\n           point PER PASS — ~14 small arrays per source vertex, ~65k per sheet at\n           1440x900 — which is pure GC inside the animation frame on both painters. */\n        let points = closed ? source.slice(0, source.length - 2) : source.slice()\n        const passes = count <= CONTOUR_SMOOTH_FULL ? 3 : (count <= CONTOUR_SMOOTH_LIMIT ? 2 : 1)\n        for (let pass = 0; pass < passes; pass++) {\n          const n = points.length / 2\n          const limit = closed ? n : n - 1\n          const next = new Array(n * 4)\n          let w2 = 0\n          if (!closed) { next[w2++] = points[0]; next[w2++] = points[1] }\n          for (let k = 0; k < limit; k++) {\n            const a = k * 2\n            const b = ((k + 1) % n) * 2\n            const ax = points[a], ay = points[a + 1]\n            const bx = points[b], by = points[b + 1]\n            next[w2++] = ax * 0.75 + bx * 0.25\n            next[w2++] = ay * 0.75 + by * 0.25\n            next[w2++] = ax * 0.25 + bx * 0.75\n            next[w2++] = ay * 0.25 + by * 0.75\n          }\n          if (!closed) { next[w2++] = points[points.length - 2]; next[w2++] = points[points.length - 1] }\n          points = w2 === next.length ? next : next.slice(0, w2)\n        }\n        if (!closed) return points\n        // Re-anchor the repeated start vertex so the ring stays exactly closed.\n        const out = points.slice()\n        out.push(out[0], out[1])\n        return out\n      }\n      /* Chaikin removes local grid noise. A constrained Catmull-Rom cubic then\n         gives each join one shared tangent. The handle cap prevents overshoot at\n         narrow saddles while the larger tangent factor removes long rounded-polygon\n         bends that remain visible with midpoint quadratics. */\n      const drawSmoothPath = (source) => {\n        const count = source.length / 2\n        if (count < 3) {\n          ctx.moveTo(source[0], source[1])\n          for (let k = 2; k < source.length; k += 2) ctx.lineTo(source[k], source[k + 1])\n          return\n        }\n        const closed = (source[0] - source[source.length - 2]) ** 2\n          + (source[1] - source[source.length - 1]) ** 2 < 4\n        const limit = closed ? count - 1 : count\n        const at = (index) => {\n          const k = closed\n            ? (index + limit) % limit\n            : Math.max(0, Math.min(limit - 1, index))\n          return k * 2\n        }\n        /* Tangents from scalars, with squared lengths wherever the comparison allows\n           it. The previous shape allocated eight [x, y] arrays and ran up to six\n           Math.hypot per SEGMENT — tens of thousands of segments per frame, on both\n           the WebGL painter and the canvas fallback. Math.sqrt replaces hypot because\n           every argument here is a pixel delta, far from hypot's overflow range. */\n        const tangentAt = (index, out) => {\n          const i = at(index)\n          const p = at(index - 1)\n          const n = at(index + 1)\n          const cx = source[i], cy = source[i + 1]\n          const inX = cx - source[p], inY = cy - source[p + 1]\n          const outX = source[n] - cx, outY = source[n + 1] - cy\n          let tx, ty, cap\n          if (!closed && index === 0) {\n            tx = outX * 0.4\n            ty = outY * 0.4\n            cap = Math.sqrt(outX * outX + outY * outY) * 0.55\n          } else if (!closed && index === limit - 1) {\n            tx = inX * 0.4\n            ty = inY * 0.4\n            cap = Math.sqrt(inX * inX + inY * inY) * 0.55\n          } else {\n            tx = (source[n] - source[p]) * 0.32\n            ty = (source[n + 1] - source[p + 1]) * 0.32\n            cap = Math.sqrt(Math.min(inX * inX + inY * inY, outX * outX + outY * outY)) * 0.62\n          }\n          const len2 = tx * tx + ty * ty\n          if (len2 > cap * cap && len2 > 0) {\n            const s = cap / Math.sqrt(len2)\n            tx *= s\n            ty *= s\n          }\n          out[0] = tx\n          out[1] = ty\n        }\n        ctx.moveTo(source[0], source[1])\n        const segments = closed ? limit : limit - 1\n        const t0 = [0, 0]\n        const t1 = [0, 0]\n        for (let k = 0; k < segments; k++) {\n          const s = at(k)\n          const e = at(k + 1)\n          tangentAt(k, t0)\n          tangentAt(k + 1, t1)\n          ctx.bezierCurveTo(\n            source[s] + t0[0], source[s + 1] + t0[1],\n            source[e] - t1[0], source[e + 1] - t1[1],\n            source[e], source[e + 1],\n          )\n        }\n        /* Mark a ring as a RING. The cyclic tangents above already make the seam C1\n           and the final span already lands exactly on the start point, so this adds\n           no geometry — but without it the canvas treats the path as open and butts\n           two caps together at the seam instead of joining them, which is defect (2)\n           of issue #3. contour-cusps.test.js guards this. */\n        if (closed) ctx.closePath()\n      }\n      const isRing = (p) => {\n        const n = p.length - 2\n        return n >= 2 && (p[0] - p[n]) ** 2 + (p[1] - p[n + 1]) ** 2 < 4\n      }\n      /* ONE STROKE, RINGS FIRST — and the ORDER matters for the canvas fallback, not\n         for looks. `closePath()` on a real 2D context finalises the current subpath by\n         splicing it into the path accumulated so far, so its cost grows with\n         everything already in that path (measured on the canvas fallback: 18 calls per\n         sheet averaging 0.278 ms, max 1.2 ms, ~16% of the frame). Drawing the rings\n         while the path still holds only other rings bounds every splice to ring\n         geometry. Output is unchanged either way: canvas stroke coverage is a union,\n         and the WebGL painter blends with MAX (commutative), so subpath order cannot\n         affect the result. Stroking each path separately would also fix the cost but\n         double-composites overlapping strokes and visibly darkens every crossing —\n         the very \"piled-up lines\" look this avoids. */\n      ctx.beginPath()\n      for (let i = 0; i < contourPaths.length; i++) {\n        const p = contourPaths[i]\n        if (isRing(p)) drawSmoothPath(smoothPath(p))\n      }\n      for (let i = 0; i < contourPaths.length; i++) {\n        const p = contourPaths[i]\n        if (!isRing(p)) drawSmoothPath(smoothPath(p))\n      }\n      ctx.stroke()\n    }\n/* MIT; contributed by higekibaka. GPU stroke painter from Endfield Glass. */\nconst CURVE_TOLERANCE_PX = 0.04;\nconst STRIDE = 6;\nclass StrokeSegments {\n  data = new Float32Array(4096 * STRIDE);\n  used = 0;\n  tolerance = CURVE_TOLERANCE_PX;\n  x = 0;\n  y = 0;\n  startX = 0;\n  startY = 0;\n  first = 0;\n  reset() {\n    this.used = 0;\n    this.first = 0;\n  }\n  moveTo(x, y) {\n    this.x = this.startX = x;\n    this.y = this.startY = y;\n    this.first = this.used;\n  }\n  lineTo(x, y) {\n    if (x === this.x && y === this.y) return;\n    if (this.used + STRIDE > this.data.length) {\n      const next = new Float32Array(this.data.length * 2);\n      next.set(this.data);\n      this.data = next;\n    }\n    const i = this.used;\n    this.data[i] = this.x;\n    this.data[i + 1] = this.y;\n    this.data[i + 2] = x;\n    this.data[i + 3] = y;\n    this.data[i + 4] = i === this.first ? 1 : 0;\n    this.data[i + 5] = 1;\n    if (i > this.first) this.data[i - 1] = 0;\n    this.used += STRIDE;\n    this.x = x;\n    this.y = y;\n  }\n  closePath() {\n    this.lineTo(this.startX, this.startY);\n    if (this.used > this.first) {\n      this.data[this.first + 4] = 0;\n      this.data[this.used - 1] = 0;\n    }\n  }\n  bezierCurveTo(ax, ay, bx, by, x, y) {\n    this.cubic(this.x, this.y, ax, ay, bx, by, x, y, 0);\n  }\n  cubic(x0, y0, x1, y1, x2, y2, x3, y3, depth) {\n    const dx = x3 - x0, dy = y3 - y0, length2 = dx * dx + dy * dy;\n    const tolerance2 = this.tolerance * this.tolerance;\n    const t1 = length2 > 0 ? Math.max(0, Math.min(1, ((x1 - x0) * dx + (y1 - y0) * dy) / length2)) : 0;\n    const t2 = length2 > 0 ? Math.max(0, Math.min(1, ((x2 - x0) * dx + (y2 - y0) * dy) / length2)) : 0;\n    const e1x = x1 - x0 - t1 * dx, e1y = y1 - y0 - t1 * dy;\n    const e2x = x2 - x0 - t2 * dx, e2y = y2 - y0 - t2 * dy;\n    if (e1x * e1x + e1y * e1y <= tolerance2 && e2x * e2x + e2y * e2y <= tolerance2 || depth >= 16) {\n      this.lineTo(x3, y3);\n      return;\n    }\n    const a = (x0 + x1) / 2, b = (y0 + y1) / 2, c = (x1 + x2) / 2, d = (y1 + y2) / 2;\n    const e = (x2 + x3) / 2, f = (y2 + y3) / 2, g = (a + c) / 2, h = (b + d) / 2;\n    const i = (c + e) / 2, j = (d + f) / 2, k = (g + i) / 2, l = (h + j) / 2;\n    this.cubic(x0, y0, a, b, g, h, k, l, depth + 1);\n    this.cubic(k, l, i, j, e, f, x3, y3, depth + 1);\n  }\n}\nfunction parseStrokeColor(value) {\n  const m = value.match(/^rgba?\\(\\s*([\\d.]+)\\s*,\\s*([\\d.]+)\\s*,\\s*([\\d.]+)(?:\\s*,\\s*([\\d.]+))?\\s*\\)$/);\n  if (!m) return null;\n  const values = [Number(m[1]) / 255, Number(m[2]) / 255, Number(m[3]) / 255, m[4] === void 0 ? 1 : Number(m[4])];\n  return values.every((v) => Number.isFinite(v) && v >= 0 && v <= 1) ? values : null;\n}\nconst VERTEX = `#version 300 es\nprecision highp float;\nlayout(location=0) in vec4 segment;\nlayout(location=1) in vec2 caps;\nuniform vec2 viewportSize;\nuniform vec2 scale;\nuniform float width;\nout vec2 local;\nflat out float segmentLength;\nflat out float radius;\nflat out vec2 endCaps;\nvoid main() {\n  vec2 a = segment.xy * scale, b = segment.zw * scale;\n  vec2 delta = b-a;\n  segmentLength = max(length(delta), 0.000001);\n  vec2 tangent = delta / segmentLength;\n  vec2 normal = vec2(-tangent.y, tangent.x);\n  radius = 0.5 * width * scale.x * scale.y * length(segment.zw-segment.xy) / segmentLength;\n  float margin = radius + 1.0;\n  // Two triangles per segment, generated without a second vertex buffer.\n  vec2 corners[6] = vec2[6](vec2(0,-1),vec2(1,-1),vec2(0,1),vec2(0,1),vec2(1,-1),vec2(1,1));\n  vec2 corner = corners[gl_VertexID];\n  local = vec2(mix(-margin, segmentLength+margin, corner.x), corner.y * margin);\n  vec2 pixel = a + tangent * local.x + normal * local.y;\n  gl_Position = vec4(pixel.x/viewportSize.x*2.0-1.0, 1.0-pixel.y/viewportSize.y*2.0, 0, 1);\n  endCaps = caps;\n}`;\nconst FRAGMENT = `#version 300 es\nprecision highp float;\nin vec2 local;\nflat in float segmentLength;\nflat in float radius;\nflat in vec2 endCaps;\nuniform vec4 color;\nout vec4 outputColor;\nvoid main() {\n  vec2 nearest = vec2(clamp(local.x, 0.0, segmentLength), 0);\n  float distance = length(local-nearest)-radius;\n  if (endCaps.x > 0.5) distance = max(distance, -local.x);\n  if (endCaps.y > 0.5) distance = max(distance, local.x-segmentLength);\n  float coverage = clamp(0.5-distance, 0.0, 1.0);\n  float alpha = color.a * coverage;\n  outputColor = vec4(color.rgb * alpha, alpha);\n}`;\nfunction createWebGLContourContext(canvas, onContextLost) {\n  const gl = canvas.getContext(\"webgl2\", {\n    alpha: true,\n    premultipliedAlpha: true,\n    antialias: false,\n    depth: false,\n    stencil: false,\n    preserveDrawingBuffer: false\n  });\n  if (!gl) return null;\n  let program = null;\n  let buffer = null;\n  let vao = null;\n  const shaders = [];\n  const events = canvas;\n  const lost = () => onContextLost?.();\n  const releaseContext = gl.getExtension(\"WEBGL_lose_context\");\n  const release = () => {\n    events.removeEventListener?.(\"webglcontextlost\", lost);\n    if (buffer) gl.deleteBuffer(buffer);\n    if (vao) gl.deleteVertexArray(vao);\n    if (program) gl.deleteProgram(program);\n    for (const shader of shaders) gl.deleteShader(shader);\n    buffer = null;\n    vao = null;\n    program = null;\n    shaders.length = 0;\n    releaseContext?.loseContext();\n  };\n  try {\n    const compile = (type, source) => {\n      const shader = gl.createShader(type);\n      if (!shader) throw new Error(\"WebGL shader allocation failed\");\n      shaders.push(shader);\n      gl.shaderSource(shader, source);\n      gl.compileShader(shader);\n      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(\"Contour shader: \" + gl.getShaderInfoLog(shader));\n      return shader;\n    };\n    const vs = compile(gl.VERTEX_SHADER, VERTEX), fs = compile(gl.FRAGMENT_SHADER, FRAGMENT);\n    program = gl.createProgram();\n    buffer = gl.createBuffer();\n    vao = gl.createVertexArray();\n    if (!program || !buffer || !vao) throw new Error(\"WebGL allocation failed\");\n    gl.attachShader(program, vs);\n    gl.attachShader(program, fs);\n    gl.linkProgram(program);\n    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(\"Contour shader link: \" + gl.getProgramInfoLog(program));\n    gl.useProgram(program);\n    gl.bindVertexArray(vao);\n    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);\n    gl.enableVertexAttribArray(0);\n    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, STRIDE * 4, 0);\n    gl.vertexAttribDivisor(0, 1);\n    gl.enableVertexAttribArray(1);\n    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, STRIDE * 4, 16);\n    gl.vertexAttribDivisor(1, 1);\n    gl.disable(gl.DEPTH_TEST);\n    gl.disable(gl.CULL_FACE);\n    gl.disable(gl.DITHER);\n    gl.enable(gl.BLEND);\n    gl.blendEquation(gl.MAX);\n    gl.blendFunc(gl.ONE, gl.ONE);\n    const viewport = gl.getUniformLocation(program, \"viewportSize\");\n    const scaling = gl.getUniformLocation(program, \"scale\");\n    const color = gl.getUniformLocation(program, \"color\");\n    const width = gl.getUniformLocation(program, \"width\");\n    const segments = new StrokeSegments();\n    let sx = 1, sy = 1, capacity = 0, disposed = false;\n    const context = {\n      strokeStyle: \"rgba(16,17,16,0.16)\",\n      lineWidth: 1,\n      lineJoin: \"round\",\n      setTransform(a, b, c, d, e, f) {\n        if (b !== 0 || c !== 0 || e !== 0 || f !== 0 || a <= 0 || d <= 0) throw new Error(\"Unsupported contour transform\");\n        sx = a;\n        sy = d;\n        segments.tolerance = CURVE_TOLERANCE_PX / Math.max(sx, sy);\n      },\n      clearRect() {\n        if (disposed || gl.isContextLost()) throw new Error(\"Contour WebGL context lost\");\n        gl.viewport(0, 0, canvas.width, canvas.height);\n        gl.clearColor(0, 0, 0, 0);\n        gl.clear(gl.COLOR_BUFFER_BIT);\n      },\n      beginPath: () => segments.reset(),\n      moveTo: (x, y) => segments.moveTo(x, y),\n      lineTo: (x, y) => segments.lineTo(x, y),\n      bezierCurveTo: (a, b, c, d, e, f) => segments.bezierCurveTo(a, b, c, d, e, f),\n      closePath: () => segments.closePath(),\n      stroke() {\n        const rgba = parseStrokeColor(context.strokeStyle);\n        if (!rgba) throw new Error(\"Unsupported contour stroke color\");\n        if (segments.used === 0) {\n          gl.flush();\n          return;\n        }\n        gl.uniform2f(viewport, canvas.width, canvas.height);\n        gl.uniform2f(scaling, sx, sy);\n        gl.uniform4fv(color, rgba);\n        gl.uniform1f(width, context.lineWidth);\n        if (capacity < segments.data.byteLength) {\n          capacity = segments.data.byteLength;\n          gl.bufferData(gl.ARRAY_BUFFER, capacity, gl.STREAM_DRAW);\n        }\n        gl.bufferSubData(gl.ARRAY_BUFFER, 0, segments.data, 0, segments.used);\n        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, segments.used / STRIDE);\n        gl.flush();\n      },\n      dispose() {\n        if (disposed) return;\n        disposed = true;\n        segments.data = new Float32Array(0);\n        segments.used = 0;\n        release();\n      }\n    };\n    events.addEventListener?.(\"webglcontextlost\", lost);\n    return context;\n  } catch (error) {\n    release();\n    throw error;\n  }\n}\n\nself.onmessage = ({data}) => {\n  try {\n    if (data.type === 'init') {\n      if (canvas !== null) throw new Error('duplicate worker init')\n      canvas = data.canvas; contourSeed = data.seed\n      painter = createWebGLContourContext(canvas, () => self.postMessage({type:'error',message:'WebGL context lost'}))\n      rasterizer = painter ? 'worker-webgl2' : 'worker-canvas2d'\n      if (!painter) painter = canvas.getContext('2d', {willReadFrequently:true})\n      if (!painter) throw new Error('worker canvas unavailable')\n      contourLineCv = {getContext:()=>painter, get width(){return canvas.width},get height(){return canvas.height}}\n      self.postMessage({type:'initialized',rasterizer})\n    } else if (data.type === 'frame') {\n      if (!canvas || !painter) throw new Error('worker not initialized')\n      const {w,h,dpr,phase,geometry,color,seq}=data\n      if (![w,h,dpr,phase,seq].every(Number.isFinite) || w<1 || h<1 || dpr<=0 || dpr>2\n        || Math.round(w*dpr)*Math.round(h*dpr)>8000000 || !/^#[0-9a-f]{8}$/i.test(color)) throw new Error('invalid frame')\n      const resized = !contourGeom || contourGeom.w!==w || contourGeom.h!==h\n      if (resized) contourBuild(w,h)\n      const width=Math.round(w*dpr),height=Math.round(h*dpr)\n      if(canvas.width!==width)canvas.width=width\n      if(canvas.height!==height)canvas.height=height\n      const c=color.slice(1)\n      stroke=`rgba(${parseInt(c.slice(0,2),16)},${parseInt(c.slice(2,4),16)},${parseInt(c.slice(4,6),16)},${parseInt(c.slice(6,8),16)/255})`\n      if(geometry || resized)contourExtract(phase)\n      painter.setTransform(1,0,0,1,0,0)\n      contourDrawLines()\n      self.postMessage({type:'painted',seq,rasterizer})\n    } else if (data.type === 'dispose') {\n      if(painter && painter.dispose)painter.dispose()\n      contourField=null;contourPaths=[];painter=null;canvas=null\n      self.close()\n    }\n  } catch(error) { self.postMessage({type:'error',message:String(error.message || error)}) }\n}\nself.postMessage({type:'ready'})\n"
+    /* END GENERATED CONTOUR WORKER */
+    const onContourVisibility = () => {
+      if (document.hidden && contourWorker) contourWorker.pending = null
+      if (!document.hidden && contourWrap) contourRefresh(true)
+      contourSwitchSig = ''
+      contourApplySwitches()
+    }
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      document.addEventListener('visibilitychange', onContourVisibility)
+      ctx.effect(() => () => document.removeEventListener('visibilitychange', onContourVisibility))
+    }
+    /* ---------- 顶部余额胶囊 ----------
+       A fixed stadium at the top of the frame showing three live reads from the
+       DeepSeek account: the wallet balance, today's token usage, and a one-glyph
+       peak/off-peak marker (峰 / 谷). Styled after the Endfield HUD plate: dark
+       pill, white three-layer square mark, ¥ + big tabular number.
+
+       WHY A HOST ROUTE. Only Host consumers can obtain the request credential
+       the account service needs, and only the host can read other sessions'
+       logs, so the page cannot answer either question itself — it polls
+       /theme-endfield/balance and /theme-endfield/usage (index.js
+       registerBalanceBridge) and renders whatever arrives. A failed or empty
+       answer keeps the last known values on screen instead of flashing an error
+       state; a 60s poll keeps a drifted display within a minute of the truth at
+       the cost of one cheap local request.
+
+       WHY RAW DOM, NOT A SLOT COMPONENT. Every other floating surface in this
+       theme (the watermark) is a plain fixed element owned by lifecycle code
+       this file already has — mount/unmount/sync/reconcile — and a slot
+       registration would hand the frame's React tree a component that must
+       survive re-roots this theme does not control. The capsule is static once
+       painted (only text nodes change), so raw DOM loses nothing. It is NOT
+       clickable and NOT interactive: pointer-events:none, so it can never eat a
+       click aimed at the header behind it. */
+    const BALANCE_KEY = 'balanceCapsule'
+    const BALANCE_URL = '/theme-endfield/balance'
+    const BALANCE_USAGE_URL = '/theme-endfield/usage'
+    const BALANCE_POLL_MS = 60000
+
+    /* 停靠位与防遮挡偏好。键名沿用原设置项，未写入偏好时按原默认值解析：
+       居中、侧栏展开不隐藏（读 === '1'）、指针靠近隐藏开（读 !== '0'）。 */
+    const BALANCE_POSITION_KEY = 'balanceCapsulePosition'
+    const BALANCE_POSITION_OPTIONS = ['center', 'left', 'right']
+    const BALANCE_SIDEBAR_HIDE_KEY = 'balanceCapsuleSidebarHide'
+    const BALANCE_HOVER_HIDE_KEY = 'balanceCapsuleHoverHide'
+    const readBalanceCapsulePosition = () => {
+      const v = prefsGet(BALANCE_POSITION_KEY)
+      return BALANCE_POSITION_OPTIONS.indexOf(v) >= 0 ? v : 'center'
+    }
+    const isBalanceSidebarHideOn = () => prefsGet(BALANCE_SIDEBAR_HIDE_KEY) === '1'
+    const isBalanceHoverHideOn = () => prefsGet(BALANCE_HOVER_HIDE_KEY) !== '0'
+
+    /* ---------- 峰谷时段判定（固定 UTC+8） ----------
+       DeepSeek 的 API 峰谷时间：高峰为北京时间工作日 09:00–12:00、
+       14:00–18:00，其余时间为低谷。法定节假日全天低谷，调休上班的周末仍按
+       周末低谷计（DeepSeek「API 峰谷时间补充说明」2026-09-19）；节假日表摘自
+       国办发明电〔2025〕7 号（2026 年）与国办发明电〔2026〕10 号（2027 年）。
+       这里只用它产出「峰 / 谷」一字状态，不再恢复任何价格与倒计时读数。 */
+    const BALANCE_PEAK_WINDOWS = [[9 * 60, 12 * 60], [14 * 60, 18 * 60]]
+    const BALANCE_OFF_PEAK_RANGES = [
+      ['2026-01-01', '2026-01-03'], ['2026-02-15', '2026-02-23'], ['2026-04-04', '2026-04-06'],
+      ['2026-05-01', '2026-05-05'], ['2026-06-19', '2026-06-21'], ['2026-09-25', '2026-09-27'],
+      ['2026-10-01', '2026-10-07'],
+      ['2027-01-01', '2027-01-03'], ['2027-02-05', '2027-02-13'], ['2027-04-03', '2027-04-05'],
+      ['2027-05-01', '2027-05-05'], ['2027-06-09', '2027-06-09'], ['2027-09-15', '2027-09-15'],
+      ['2027-10-01', '2027-10-07'],
+    ]
+    /* 北京时间的日历字段，走 UTC 读数 + 8h 偏移：宿主时区与本机无关。 */
+    const balanceBeijingParts = (ms) => {
+      const d = new Date(ms + 8 * 3600 * 1000)
+      const pad = (n) => (n < 10 ? '0' + n : String(n))
+      return {
+        key: d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()),
+        minutes: d.getUTCHours() * 60 + d.getUTCMinutes(),
+        weekday: d.getUTCDay(),
+      }
+    }
+    const balanceIsPeak = (ms) => {
+      const parts = balanceBeijingParts(ms)
+      const holiday = BALANCE_OFF_PEAK_RANGES.some((r) => parts.key >= r[0] && parts.key <= r[1])
+      if (holiday || parts.weekday === 0 || parts.weekday === 6) return false
+      return BALANCE_PEAK_WINDOWS.some((w) => parts.minutes >= w[0] && parts.minutes < w[1])
+    }
+
+    /* Token counts read as a glance, not a ledger: 940 / 12.4k / 1.2M. */
+    const balanceCompactTokens = (n) => {
+      const value = Number(n)
+      if (!Number.isFinite(value) || value <= 0) return '0'
+      if (value >= 1000000) return (value / 1000000).toFixed(1) + 'M'
+      if (value >= 1000) return (value / 1000).toFixed(1) + 'k'
+      return String(Math.round(value))
+    }
+
+    const isBalanceCapsuleOn = () => prefsGet(BALANCE_KEY) === '1'
+    let balanceEl = null
+    let balancePollTimer = 0
+    let balanceBusy = false
+    /* 防遮挡状态：两个独立原因（侧栏展开常驻、指针靠近瞬时）合成一个 CSS 属性。 */
+    let balanceShadeEl = null
+    let balanceSidebarRo = null
+    let balanceSidebarMo = null
+    let balanceSidebarOpen = false
+    let balanceHoverHide = false
+    let balanceHoverUntil = 0
+    let balanceHideRaf = 0
+
+    /* 胶囊的隐藏态由两个原因与各自开关相与得到；会话与遮挡无关，重新渲染会话
+       时布局列节点可能被 React 重挂——所以 sidebarCol 缩放突变时由
+       ResizeObserver 自己重找目标（isConnected 守卫）。 */
+    const balanceShadeApply = () => {
+      if (balanceEl === null) return
+      const wantHide = (isBalanceSidebarHideOn() && balanceSidebarOpen)
+        || (isBalanceHoverHideOn() && balanceHoverHide)
+      if (wantHide) balanceEl.setAttribute('data-endfield-balance-shade', '')
+      else balanceEl.removeAttribute('data-endfield-balance-shade')
+    }
+    /* 在整份 DOM 里找当前布局的侧栏列。两个后缀在客户端 UI 里唯一属于布局
+       frame（`_sidebarCol`/`_rightbarCol`），位置选择决定盯哪根：居中盯左栏，
+       靠右盯右栏。 */
+    const balanceSidebarSelector = () => {
+      const pos = readBalanceCapsulePosition()
+      return pos === 'right'
+        ? '[class$="_rightbarCol"], [class*="_rightbarCol "]'
+        : '[class$="_sidebarCol"], [class*="_sidebarCol "]'
+    }
+    const balanceFindSidebarCol = () => {
+      if (typeof document === 'undefined' || !document.querySelector) return null
+      try {
+        const nodes = document.querySelectorAll(balanceSidebarSelector())
+        for (let i = 0; i < nodes.length; i++) {
+          const node = nodes[i]
+          if (node && typeof node.isConnected === 'boolean' ? node.isConnected : true) return node
+        }
+      } catch (e) { /* selector 引擎不可用时不遮挡判定退化为关闭 */ }
+      return null
+    }
+    /* 列宽是否越过「展开」阈值：收起后的占位列仍有渲染宽度（骨架/图标条），
+       所以不能用 >0 判定。 */
+    const BALANCE_SIDEBAR_OPEN_PX = 96
+    const balanceShadeSync = () => {
+      if (balanceEl === null) return
+      let open = false
+      if (balanceShadeEl !== null && balanceShadeEl.isConnected !== false) {
+        const rect = balanceShadeEl.getBoundingClientRect()
+        open = rect.width >= BALANCE_SIDEBAR_OPEN_PX
+      }
+      if (open !== balanceSidebarOpen) {
+        balanceSidebarOpen = open
+        balanceShadeApply()
+      }
+    }
+    const balanceWatchSidebar = () => {
+      const col = balanceFindSidebarCol()
+      if (col === balanceShadeEl) return
+      if (balanceSidebarRo !== null) {
+        try { balanceSidebarRo.disconnect() } catch (e) { /* already gone */ }
+        balanceSidebarRo = null
+      }
+      if (balanceSidebarMo !== null) {
+        try { balanceSidebarMo.disconnect() } catch (e) { /* already gone */ }
+        balanceSidebarMo = null
+      }
+      balanceShadeEl = col
+      balanceSidebarOpen = false
+      if (col !== null && typeof ResizeObserver === 'function') {
+        balanceSidebarRo = new ResizeObserver(() => {
+          if (balanceShadeEl !== null && balanceShadeEl.isConnected === false) {
+            balanceWatchSidebar()
+            return
+          }
+          balanceShadeSync()
+        })
+        try { balanceSidebarRo.observe(col) } catch (e) { balanceSidebarRo = null }
+      }
+      /* 布局列是惰性挂载的：首帧 querySelector 可能扑空，用 MutationObserver
+         盯 body 的子树变化，一旦列出现就换上 ResizeObserver。 */
+      if (col === null && balanceEl !== null && typeof MutationObserver === 'function' && typeof document !== 'undefined' && document.body) {
+        balanceSidebarMo = new MutationObserver(() => {
+          if (balanceEl === null) return
+          if (balanceFindSidebarCol() !== null) balanceWatchSidebar()
+        })
+        try { balanceSidebarMo.observe(document.body, { childList: true, subtree: true }) } catch (e) { balanceSidebarMo = null }
+      }
+      balanceShadeSync()
+    }
+    /* 鼠标靠近自动隐藏。pointer-events:none 让胶囊吃不到自己的事件，所以判定
+       挂在 window 的 mousemove 上，并用共享 rect 的几何测试（中线 ±160px、
+       顶向上 8px、底向下 12px 的呼吸余量），节流到 rAF 一次，离开判定带
+       240ms 滞回。 */
+    const BALANCE_HOVER_HALF_W = 160
+    const BALANCE_HOVER_TOP = -8
+    const BALANCE_HOVER_BOTTOM = 12
+    const BALANCE_HOVER_HYSTERESIS_MS = 240
+    const balanceHoverSync = (now) => {
+      const hide = now < balanceHoverUntil
+      if (hide !== balanceHoverHide) {
+        balanceHoverHide = hide
+        balanceShadeApply()
+      }
+    }
+    const balanceOnMouseMove = (ev) => {
+      if (balanceEl === null) return
+      const clientX = ev && typeof ev.clientX === 'number' ? ev.clientX : null
+      const clientY = ev && typeof ev.clientY === 'number' ? ev.clientY : null
+      if (clientX === null || clientY === null) return
+      const rect = balanceEl.getBoundingClientRect()
+      if (rect.width <= 0) return
+      const inside = clientX >= rect.left + rect.width / 2 - BALANCE_HOVER_HALF_W
+        && clientX <= rect.left + rect.width / 2 + BALANCE_HOVER_HALF_W
+        && clientY >= rect.top + BALANCE_HOVER_TOP
+        && clientY <= rect.bottom + BALANCE_HOVER_BOTTOM
+      const now = Date.now()
+      if (inside) balanceHoverUntil = now + BALANCE_HOVER_HYSTERESIS_MS
+      if (balanceHideRaf !== 0 || typeof requestAnimationFrame !== 'function') {
+        balanceHoverSync(now)
+        return
+      }
+      balanceHideRaf = requestAnimationFrame(() => {
+        balanceHideRaf = 0
+        balanceHoverSync(Date.now())
+      })
+    }
+
+    /* One wallet pair -> the capsule's three text values. The balance arrives as
+       strings ("12.34"), so the integer part is sliced out of the text rather
+       than parsed: parsing would round a partial yuan amount into a lie about
+       the user's money. The fraction is capped at TWO digits — the source can
+       carry more, and a capsule is a glanceable read, not a ledger. */
+    const balancePickWallet = (wallets) => {
+      if (!Array.isArray(wallets) || wallets.length === 0) return null
+      const preferred = wallets.find((w) => w && w.currency === 'CNY') || wallets[0]
+      const raw = String((preferred && preferred.balance) || '0')
+      const num = Number.parseFloat(raw)
+      if (!Number.isFinite(num)) return null
+      const [intPart, fracPart = ''] = raw.split('.')
+      return {
+        currency: (preferred && preferred.currency) || '',
+        int: intPart || '0',
+        frac: fracPart.slice(0, 2),
+      }
+    }
+
+    const balanceSetText = (attr, text) => {
+      if (balanceEl === null) return
+      const node = balanceEl.querySelector('[' + attr + ']')
+      if (node) node.textContent = text
+    }
+
+    const balancePaint = (data) => {
+      if (balanceEl === null || typeof document === 'undefined') return
+      balanceSetText('data-endfield-balance-int', data.int)
+      balanceSetText('data-endfield-balance-frac', data.frac === '' ? '' : '.' + data.frac)
+      balanceSetText('data-endfield-balance-currency', data.currency === 'USD' ? '$' : '¥')
+    }
+
+    /* Today's usage read: one compact token count plus the 峰/谷 marker. Both
+       are plain text writes; the marker also carries a kind attribute so the
+       stylesheet can colour peak against off-peak. */
+    const balancePaintUsage = (payload) => {
+      if (balanceEl === null) return
+      const total = payload && Number(payload.total)
+      balanceSetText('data-endfield-balance-usage-value', balanceCompactTokens(total))
+    }
+
+    const balancePaintPhase = () => {
+      if (balanceEl === null) return
+      const peak = balanceIsPeak(Date.now())
+      balanceSetText('data-endfield-balance-phase', peak ? '峰' : '谷')
+      balanceEl.setAttribute('data-endfield-balance-phase-kind', peak ? 'peak' : 'off')
+    }
+
+    const balanceFetch = async () => {
+      if (balanceBusy || typeof fetch !== 'function') return
+      balanceBusy = true
+      try {
+        const [balanceRes, usageRes] = await Promise.all([
+          fetch(BALANCE_URL, { method: 'GET' }).catch(() => null),
+          fetch(BALANCE_USAGE_URL, { method: 'GET' }).catch(() => null),
+        ])
+        const balancePayload = balanceRes ? await balanceRes.json().catch(() => null) : null
+        if (balancePayload && balancePayload.ok) {
+          const wallet = balancePickWallet(balancePayload.wallets)
+          if (wallet) balancePaint(wallet)
+        }
+        const usagePayload = usageRes ? await usageRes.json().catch(() => null) : null
+        if (usagePayload && usagePayload.ok) balancePaintUsage(usagePayload)
+        balancePaintPhase()
+      } catch (e) { /* keep last known values; the next poll retries */ } finally {
+        balanceBusy = false
+      }
+    }
+
+    const destroyBalanceCapsule = () => {
+      if (balancePollTimer !== 0) {
+        clearInterval(balancePollTimer)
+        balancePollTimer = 0
+      }
+      balanceBusy = false
+      if (balanceSidebarRo !== null) {
+        try { balanceSidebarRo.disconnect() } catch (e) { /* already gone */ }
+        balanceSidebarRo = null
+      }
+      if (balanceSidebarMo !== null) {
+        try { balanceSidebarMo.disconnect() } catch (e) { /* already gone */ }
+        balanceSidebarMo = null
+      }
+      balanceShadeEl = null
+      balanceSidebarOpen = false
+      balanceHoverHide = false
+      balanceHoverUntil = 0
+      if (balanceHideRaf !== 0 && typeof cancelAnimationFrame === 'function') {
+        try { cancelAnimationFrame(balanceHideRaf) } catch (e) { /* already gone */ }
+      }
+      balanceHideRaf = 0
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        try { window.removeEventListener('mousemove', balanceOnMouseMove) } catch (e) { /* not attached */ }
+      }
+      if (balanceEl !== null && balanceEl.parentNode) {
+        try { balanceEl.parentNode.removeChild(balanceEl) } catch (e) { /* already gone */ }
+      }
+      balanceEl = null
+    }
+
+    const showBalanceCapsule = () => {
+      if (!isEnabled() || !isBalanceCapsuleOn()) return
+      if (typeof document === 'undefined' || !document.body) return
+      if (balanceEl !== null) return
+      const el = document.createElement('div')
+      el.setAttribute('data-endfield-balance', '')
+      /* The pill's silhouette is DRAWN by its background gradients (see the
+         stylesheet section): two end discs + a band, correct in every renderer.
+         border-radius must therefore be ZERO, pinned inline with priority: the
+         host roots corner-shape at superellipse(1.5) (Chrome 139+), and the
+         squircle it draws for any radius — even a correctly clamped 999px — is
+         exactly what stranded this capsule twice. Guarded because a jsdom-ish
+         host hands back a createElement() node whose style object carries no
+         setProperty. */
+      if (el.style && typeof el.style.setProperty === 'function') {
+        el.style.setProperty('border-radius', '0', 'important')
+      }
+      // Informational overlay over navigation: never announced, never hit-tested.
+      el.setAttribute('aria-hidden', 'true')
+      el.innerHTML =
+        '<span data-endfield-balance-icon></span>' +
+        '<span data-endfield-balance-money>' +
+        '<span data-endfield-balance-currency>¥</span>' +
+        '<span data-endfield-balance-int>--</span>' +
+        '<span data-endfield-balance-frac></span>' +
+        '</span>' +
+        '<span data-endfield-balance-usage>' +
+        '<span data-endfield-balance-usage-label>今日</span>' +
+        '<span data-endfield-balance-usage-value>--</span>' +
+        '</span>' +
+        '<span data-endfield-balance-phase>谷</span>'
+      document.body.appendChild(el)
+      balanceEl = el
+      /* 停靠位：CSS 在 [data-endfield-balance-position='left'|'right'] 上换
+         top/left 定位；居中是基规则，不需要属性。位置偏好变化走
+         syncBalanceCapsule -> showBalanceCapsule（destroy 重建）。 */
+      const bootPosition = readBalanceCapsulePosition()
+      if (bootPosition !== 'center') el.setAttribute('data-endfield-balance-position', bootPosition)
+      /* 防遮挡接线：先清一次隐藏态，再挂侧栏监听与 window mousemove —— 挂载
+         失败（stub 环境）时两个判定保持关闭。 */
+      balanceSidebarOpen = false
+      balanceHoverHide = false
+      balanceWatchSidebar()
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        try { window.addEventListener('mousemove', balanceOnMouseMove) } catch (e) { /* stub */ }
+      }
+      balancePaintPhase()
+      void balanceFetch()
+      balancePollTimer = setInterval(() => { void balanceFetch() }, BALANCE_POLL_MS)
+    }
+
+    /* True when a live pill carries a docking attribute that no longer matches
+       the preference (a centered pill mounts with NO attribute). Kept out of
+       syncBalanceCapsule so the mount call stays that function's only job. */
+    const balancePositionChanged = () => {
+      if (balanceEl === null) return false
+      const want = readBalanceCapsulePosition()
+      return balanceEl.getAttribute('data-endfield-balance-position') !== (want === 'center' ? null : want)
+    }
+
+    const syncBalanceCapsule = () => {
+      if (!(isEnabled() && isBalanceCapsuleOn())) {
+        destroyBalanceCapsule()
+        return
+      }
+      // Rebuild when the dock changed; a plain sync keeps the live pill.
+      if (balancePositionChanged()) destroyBalanceCapsule()
+      showBalanceCapsule()
+    }
+
+    let disposeToken = () => {}
+    let disposeStyles = () => {}
+    let mounted = false
+    const mount = () => {
+      if (mounted) return
+      mounted = true
+      disposeToken = theme.overrideTokens('edge-intelligence-theme', {
+      '--dsw-alias-bg-base': {
+        light: '#e8e8e2',
+        dark: '#101110',
+      },
+      '--dsw-alias-bg-layer-1': {
+        light: '#f2f2ec',
+        dark: '#181a18',
+      },
+      '--dsw-alias-bg-layer-2': {
+        light: '#dcddd6',
+        dark: '#1e201d',
+      },
+      '--dsw-alias-bg-overlay': {
+        light: '#f2f2ec',
+        dark: '#1c1e1c',
+      },
+      '--dsw-alias-border-l1': {
+        light: '#d8d9d5',
+        dark: '#343633',
+      },
+      '--dsw-alias-border-l2': {
+        light: '#b6b8b3',
+        dark: '#4a4d49',
+      },
+      '--dsw-alias-brand-primary': {
+        light: '#101110',
+        /* The one ACCENT-carrying token in this layer, so it is the one that must
+           not be a literal. A token value may itself be a var() reference: the app
+           writes these as inline properties on <body>, the palette variables are
+           declared on <body> too, so the reference resolves on the same element and
+           re-resolves when the palette class flips — no re-registration of this
+           layer, no JS repaint. Verified by test/palette-switch.test.js, which
+           caught exactly this token still reading #fff500 after a flip. */
+        dark: 'var(--edge-accent)',
+      },
+      '--dsw-alias-label-primary': {
+        light: '#101110',
+        dark: '#f5f5f0',
+      },
+      '--dsw-alias-label-secondary': {
+        light: '#4a4c48',
+        dark: '#898d89',
+      },
+      '--dsw-alias-state-error-primary': {
+        light: '#ff3b30',
+        dark: '#ff6b61',
+      },
+      '--dsw-alias-state-success-primary': {
+        light: '#2f9e44',
+        dark: '#4fbf5c',
+      },
+      '--dsw-alias-state-warn-primary': {
+        light: '#d9822b',
+        dark: '#ffb700',
+      },
+      '--dsw-specific-sidebar-fill': {
+        light: '#e8e8e2',
+        dark: '#101110',
+      },
+      /* ---------- menus stay OPAQUE (0.2's translucent menu material) ----------
+         Every 0.2 menu is drawn by the shared MenuSurface primitive (shipped by
+         @deepseek-ai/dsh-client-ui-primitives, consumed by dsh-client-ui-commands,
+         dsh-client-ui-input-trigger, dsh-client-ui-model-selection, …): one
+         [data-menu-material="translucent"] box whose ONLY paint is a z-index:-1 child
+
+             .<hash>_material { position:absolute; inset:0; z-index:-1;
+               border-radius:inherit;
+               background: var(--dsw-menu-surface-fill);
+               backdrop-filter: var(--dsw-menu-backdrop-filter); }
+
+         with the two variables coming from the design platform:
+
+             body { --dsw-menu-surface-fill:#f8f9fa94;      (light, 58% alpha)
+                    --dsw-specific-menu:var(--dsw-menu-surface-fill); }
+             body[data-ds-dark-theme] { --dsw-menu-surface-fill:#43454a73; }  (45%)
+             [data-menu-material] { --dsw-menu-backdrop-filter:blur(40px) saturate(150%) }
+
+         So the shipped menu surface is a TRANSLUCENT fill that leans on a 40px
+         backdrop blur for its separation — and it is the only surface in the app the
+         theme left alone.
+
+         Reported symptom: the slash-command menu read as having NO background at all,
+         with the transcript legible straight through it. There is no theme rule to
+         blame (the theme paints no menu and sets no backdrop-filter outside glass),
+         which fits the mechanism: the blur does not composite in this window (Chromium
+         cannot blur a transparent window, which is why the same component ships a
+         separate opaque `data-menu-backing` element for macOS only), so the 45% fill
+         lands on top of the contour sheet a couple of RGB steps away from the page
+         colour — a panel that is technically painted and visually absent.
+
+         The fix is one token, not a selector: the theme already owns an opaque
+         popover colour (--dsw-alias-bg-overlay, the app's own "Overlay and popover
+         background"), so the menu surface is pinned to it. Every MenuSurface inherits
+         it, and so does --dsw-specific-menu, which is defined as
+         var(--dsw-menu-surface-fill). A token cannot be renamed out from under us the
+         way a hashed class name can.
+
+         The blur is deliberately LEFT IN PLACE: an opaque fill paints over whatever
+         the backdrop filter produced, so the platform keeps its own compositing path
+         (and its macOS backing element) while the user sees a solid panel. Removing it
+         would mean adding a rule that must match a hashed class, for no visual gain.
+
+         Guarded by test/menu-surface.test.js: it renders this exact markup over a
+         striped backdrop, proves the shipped default really is translucent (the
+         fixture is not vacuous), then runs the real client.js and requires EVERY pixel
+         inside the menu to be the opaque overlay colour. check.js pins the token name
+         and its value, and selftest.js injects the shipped translucent literal back to
+         prove the guard bites. */
+      '--dsw-menu-surface-fill': {
+        light: 'var(--dsw-alias-bg-overlay)',
+        dark: 'var(--dsw-alias-bg-overlay)',
+      },
+      /* Turn-status label ("Deep diving…") on DSH 0.2, where it stopped being
+         gradient text. The label moved from
+         @deepseek-ai/dsh-client-ui-conversation (gradient text: background-image
+         plus background-clip:text, recoloured by the two rules further down) to
+         @deepseek-ai/dsh-client-ui-chat, whose whole rule is
+
+             .<hash>_running {
+               --dsw-alias-label-shimmer: var(--dsw-alias-label-deep-diving-shimmer);
+               color: var(--dsw-alias-label-deep-diving);
+             }
+
+         over a masked-sweep overlay. There is no gradient left to repaint, so the
+         label is retinted through the two tokens it actually reads — the same
+         seam this layer already uses for every other colour:
+             -deep-diving          rests the glyphs
+             -deep-diving-shimmer  is what the mask reveals as the sweep
+         Both are declared by @deepseek-ai/dsh-client-ui-theme on <body> and
+         consumed ONLY by that one chat rule (verified against the shipped 0.2
+         bundles), so retinting them here cannot bleed into another surface.
+         Values reuse the measured --edge-status-* stops, so the contrast work
+         documented on the turn-status rules below still applies unchanged: light
+         dips to #6b5d00 / #3f3600, dark lifts to #fff500 / #a08a00, and the
+         武陵青 palette swaps both pairs by redefining --edge-status-* on body. */
+      '--dsw-alias-label-deep-diving': {
+        light: 'var(--edge-status-light)',
+        dark: 'var(--edge-status-dark)',
+      },
+      '--dsw-alias-label-deep-diving-shimmer': {
+        light: 'var(--edge-status-light-mid)',
+        dark: 'var(--edge-status-dark-mid)',
+      },
+    })
+
+    disposeStyles = insertCss(`
+      /* endfield-build/2026-10-06-darker-dim — read this to tell which build's sheet is mounted.
+         Kept literal (no template interpolation): check.js requires the stylesheet literal to be
+         interpolation-free. test/theme-sheet-refresh.test.js pins it equal to SHEET_MARKER. */
+      /* ================= typography: SCOPED to the theme's own elements =====
+         The theme used to redeclare the app's two font TOKENS at :root:
+             --dsw-font-family: Arial, ...      -> dropped, see below
+             --ds-font-family-code: <mono list> -> dropped (see the note under it)
+         and that is what broke third-party widgets.
+
+         WHY IT BROKE THEM. The app declares --dsw-font-family at :root and then
+         renders the UI root font from it — dsh-web-frontend ships exactly
+         'body{font-family:var(--dsw-font-family, <system stack>)}'. A :root
+         declaration WINS over the app's own :root one, so the entire UI root
+         font became Arial; a widget injected into the app root (DeepSeek-
+         Balance-Whale-Widget and friends) carries 'font-family:inherit' and
+         therefore inherited Arial, losing its own face for its balance digits.
+         The root font token is a SHARED PUBLIC INTERFACE of the app, not a
+         theme-private knob: overriding it silently restyles every third-party
+         component on the page, so this theme no longer touches either token.
+
+         WHAT KEEPS THE LOOK. The theme's industrial editorial face lives in
+         --edge-font, declared on body and applied ONLY to elements this theme
+         owns: the watermark wordmark and the settings panel.
+         --dsw-font-family is still READ on those elements, as the trailing
+         fallback of that stack, so nothing outside the theme is ever affected
+         while the app's own font configuration stays part of the protocol. The
+         ORDER of that stack matters and is documented where it is declared —
+         flipping it re-types the settings panel.
+
+         The code token went for the same reason. It is nearly identical to the
+         app's own list (only the final fallbacks differ: Liberation Mono, Menlo,
+         Courier, PingFang SC, Microsoft YaHei here vs Helvetica, Arial,
+         sans-serif in the app), so dropping the override is visually inert on
+         every code surface the theme does not own.
+
+         NO GLOBAL TEXT PROPERTIES EITHER. There is deliberately no 'body { ... }'
+         rule setting font-family / font-feature-settings / font-variant-*: all
+         three inherit, so all three leak into injected third-party nodes exactly
+         the way the token did. openType features belong on the specific elements
+         that measure with them instead (see the owned-element list below). */
+      /* ================= accent palette =================================
+         Every accent value in this stylesheet reads from the variables below
+         instead of a literal, so the whole theme repaints from ONE declaration
+         block. Four palettes ship:
+
+           谷地黄 (default)  signal yellow  #fff500 — the Endfield site accent
+           武陵青            teal-cyan      #14d0d0
+           重燃赤            campaign red   #ff3b2e — the 危机合约 key art
+           浸蓝              key-art indigo #7d6fff — the 浸蓝测试作战 key art
+
+         WHY THIS BLOCK IS ON body AND NOT :root. The app applies its theme
+         tokens as INLINE STYLES ON <body> (dsh-client-ui-layout does
+         body.style.setProperty(name, value) for every token in the snapshot).
+         A custom property declared at :root that substitutes one of those
+         tokens is resolved AT THE html ELEMENT, where the token does not
+         exist, so it becomes guaranteed-invalid and computes to nothing.
+         That was not theory: the shipped --edge-line / --edge-paper /
+         --edge-soft were declared at :root and measured EMPTY in a real
+         browser, which silently disabled the themed scrollbar
+         (scrollbar-color computed to 'auto') and left the table/hairline
+         rules falling back. Moving them onto body is what makes them resolve
+         (see test/probe-edge-line.js).
+
+         The same fact is what makes the palette switch free: the theme's
+         token overrides are values like var(--edge-accent), body carries the
+         palette class, so flipping the class re-resolves every token and
+         every rule below with NO JavaScript repaint at all — verified in a
+         real browser (test/probe-css.js), not assumed.
+
+         --edge-accent-rgb is the same colour as a bare comma list, because
+         rgba() needs channels rather than a hex; substituting a comma-list
+         custom property inside rgba() is legal and was verified in the same
+         probe. Keeping both in one place is why the ~30 translucent washes
+         did not have to become 60 declarations.
+
+         Values are MEASURED, not chosen — see test/palette-contrast.test.js,
+         which fails the build if any of them stops clearing its bar:
+           ink #101110 on the accent   16.50 / 9.88 / 5.33 / 5.04:1 (AA chips)
+           accent as dark-mode ink     15.26 / 9.14 / 4.93 / 4.66:1 (icon floor 3,
+             text floor 4.5 — the two darkest palettes have no room to spare)
+         (谷地黄 / 武陵青 / 重燃赤 / 浸蓝, same order as the list above.) */
+      body {
+        --edge-accent: #fff500;
+        --edge-accent-rgb: 255, 245, 0;
+        /* Hover/pressed step of the accent, still carrying ink-coloured text:
+           谷地黄 13.60:1 · 武陵青 5.31:1. */
+        --edge-accent-deep: #e8e000;
+        /* The one place the accent must survive on CREAM as a fill (the light
+           deepseek-450 slot): pure signal yellow is nearly paper-white there,
+           so light mode uses a darkened step of the same hue. */
+        --edge-accent-onpaper: #d9c700;
+        /* Turn-status gradient text stops — see the long note on that rule.
+           Gradient text paints glyphs with EVERY stop, and reduced-motion pins
+           the mid band permanently inside the letters, so all four clear AA
+           against both surfaces of their mode:
+             谷地黄 light #6b5d00 5.35 / mid #3f3600 9.82
+                    dark  #fff500 15.26 / mid #a08a00 5.11
+             武陵青 light #006a6a 5.22 / mid #003f3f 9.58
+                    dark  #14d0d0 9.14 / mid #7ee7e7 12.06 */
+        --edge-status-light: #6b5d00;
+        --edge-status-light-mid: #3f3600;
+        --edge-status-dark: #fff500;
+        --edge-status-dark-mid: #a08a00;
+        /* Hero backdrop glow alpha, per scheme. These are the measured values
+           from the note on that rule: the replacement must not change how deep
+           the hero reads compared with the app's own #6187D8 at 8%. */
+        --edge-glow-light: 0.08;
+        --edge-glow-dark: 0.05;
+      }
+      /* ---------- 武陵青 (teal-cyan, #14d0d0) ----------
+         Only the palette changes here; paper, ink, borders and the semantic
+         state colours (error red, success green, warn amber) are shared, so
+         this block is exactly the set of values that carry the accent hue.
+
+         BRIGHTNESS. The first version shipped #0daaaa (the literal
+         rgb(13, 170, 170) that was asked for) and read as too dark next to the
+         signal yellow it alternates with — measured, that is not a matter of
+         taste: relative luminance was 31.7% against the yellow's 86.6%, so on a
+         near-black page the cyan chip carried barely a third of the presence.
+         #14d0d0 keeps the same hue axis (R low, G == B, so it is still the same
+         teal rather than drifting toward grey-cyan) and lifts luminance to
+         49.8% — 57% brighter — while every measured invariant still holds:
+           ink #101110 on the chip   6.62 -> 9.88:1   (AA, and now better)
+           chip as dark-mode ink     6.62 -> 9.88:1   (icon floor is 3)
+         It is deliberately NOT taken to the yellow's luminance: past ~#16dcdc
+         the light-mode chip stops separating from cream (1.39:1 at #16dcdc
+         versus 1.56:1 here), and a cyan that pale reads white-ish rather than
+         teal. This is the brightest step that still looks like 武陵青 in both
+         schemes. */
+      body.theme-endfield-wuling {
+        --edge-accent: #14d0d0;
+        /* Same colour, channel-list form, for the ~30 rgba() washes. Derived from
+           the hex above and kept beside it so the two cannot drift. */
+        --edge-accent-rgb: 20, 208, 208;
+        /* Hover step. Chosen to match the PERCEPTUAL drop the yellow palette uses
+           (#fff500 -> #e8e000 is ΔY 19.9) rather than a copied percentage, so
+           hover feels equally strong in both palettes: ΔY 19.7 here, 7.72:1 under
+           ink text. */
+        --edge-accent-deep: #10b8b8;
+        /* Cyan is still far darker than yellow under ink (9.88 vs 16.50), so it
+           needs no separate on-cream step — the accent itself reads on paper. */
+        --edge-accent-onpaper: #14d0d0;
+        /* Light mode dips deep, exactly as the yellow palette does: on cream no
+           tint above #007070 clears AA on both surfaces, and that is a property of
+           the paper, not of how bright the accent is — so these two are unchanged
+           by the brightening. */
+        --edge-status-light: #006a6a;
+        --edge-status-light-mid: #003f3f;
+        --edge-status-dark: #14d0d0;
+        /* Dark mode LIFTS for its mid band instead of dipping like yellow's
+           #a08a00: a darker cyan mid stop measured 3.54:1 and failed, because cyan
+           at this lightness has less headroom below it than yellow does. Raised
+           with the accent so the shimmer keeps a visible band: #7ee7e7 is 12.06:1
+           and ΔY 40.6 from the accent (the old #4fd6d6 would now sit only ΔY 27.8
+           away and read flatter). */
+        --edge-status-dark-mid: #7ee7e7;
+        /* Cyan carries real luminance where yellow is nearly neutral on cream, so
+           the glow alphas are measured rather than inherited. Both stay inside the
+           depth of the #6187D8 glow they replace (budget: light 9.90, dark 11.28).
+           Dark comes down from 0.05 to 0.04 because the brighter accent lifts a
+           near-black page faster: 0.05 now measures |ΔY| 7.6 where the old cyan
+           measured 6.0. */
+        --edge-glow-light: 0.08;
+        --edge-glow-dark: 0.04;
+      }
+      /* ---------- 重燃赤 (campaign red, #ff3b2e) ----------
+         Sampled from the 危机合约 / 重燃测试作战 key art, then measured against the
+         same surfaces as the other two. Red is the one hue on this list that is
+         NOT free to move in both directions, and every value below is a
+         consequence of that, not a preference.
+
+         WHY THE HOVER STEP GOES UP. The other two palettes dip the accent on
+         hover (#fff500 -> #e8e000, #14d0d0 -> #10b8b8) because both keep real
+         luminance headroom under ink. Red does not: a dip of the same visual size
+         lands on #e02317, which seats ink at 3.99:1 — below AA, i.e. the hover
+         state of every chip and primary button becomes unreadable. There is no
+         darker red that both clears 4.5:1 under ink AND reads as a different
+         colour. So this palette ignites instead of pressing: #ff5f4d lifts ink to
+         6.30:1 and is a visible step (L 24.6% -> 30.0%) at the same time. That is
+         a deliberate asymmetry with the other two palettes, and the reason the
+         variable is not repo-wide assumed to mean "darker".
+
+         THE REST, measured (worst surface of each role):
+           ink #101110 on the accent          5.33:1   (solid chips/buttons, AA)
+           accent as dark-mode icon/link ink  4.93:1   on #181a18 (floor is 3)
+           accent as TEXT on cream            2.89:1   on #e8e8e2 — erasure, so
+             light mode uses #b01f14 for accent-as-text (5.59) exactly as the
+             other palettes sink their own hue; #ff3b2e survives there only as a
+             FILL (3.16:1 on the panel, which is what a fill needs)
+           turn status, light  #b01f14 / #7a1109   5.59 / 8.93 on both surfaces
+           turn status, dark   #ff3b2e / #ff7a55   4.93 / 6.81 on both surfaces
+             (the dark mid band LIFTS, like cyan's, not dips like yellow's: a
+             darker red mid stop falls off AA immediately — red has almost no
+             headroom below #ff3b2e)
+
+         GLOW. Red carries real luminance on cream, so the alphas are measured
+         against the same budget as the other palettes (blue replacement + 2 Y):
+         light 0.06 gives |ΔY| 7.91 (budget 9.90), dark 0.10 gives 8.30 (11.28).
+         Both are louder than cyan's, and 0.08 / 0.12 would blow the light budget
+         outright — red at cyan's alpha reads as a stain, not a breath. */
+      body.theme-endfield-ember {
+        --edge-accent: #ff3b2e;
+        /* Same colour, channel-list form, for the ~30 rgba() washes. */
+        --edge-accent-rgb: 255, 59, 46;
+        /* The IGNITION step — see the note above; brighter, not deeper. */
+        --edge-accent-deep: #ff5f4d;
+        /* Red under ink is 2.75:1, so light-mode fill text is paper, not ink.
+           This is the fill step that still separates from cream: 5.59:1. */
+        --edge-accent-onpaper: #b01f14;
+        --edge-status-light: #b01f14;
+        --edge-status-light-mid: #7a1109;
+        --edge-status-dark: #ff3b2e;
+        --edge-status-dark-mid: #ff7a55;
+        /* Destructive control. Not derivable from the accent here: the app's own
+           error red (#ff3b30) and this accent (#ff3b2e) are the same colour to the
+           eye, so 确认 and 拒绝 in the approval band would be indistinguishable at
+           the one moment they must not be. Danger drops to the key art's blood
+           tone instead (bone text 9.76:1). */
+        --edge-danger: #7c1414;
+        --edge-glow-light: 0.06;
+        --edge-glow-dark: 0.1;
+      }
+      /* ---------- 浸蓝 (key-art indigo, #7d6fff) ----------
+         Sampled from 危机合约 / 浸蓝测试作战. The field type of that key art is
+         #0a06d0 — hue 241, L* 26 — a blue that fills a poster at 300px and even
+         there reads as a watermark.
+
+         WHY THE ACCENT IS NOT THAT VALUE. A chip is not a poster. #0a06d0 against
+         the near-black page measures 1.76:1: the row, the badge and the primary
+         button would be present but unseen — the same failure as the rejected
+         #0daaaa cyan, one order of magnitude worse. So the accent is that blue
+         lifted along its own hue axis to #7d6fff (L* 55). It is the largest lift
+         of the four palettes, and the only one that does not preserve the art's
+         value; the hue is preserved instead (246 vs 241), and R > G is pinned by
+         the test so this can never drift onto the app's own royal blue (#4d6bfe,
+         hue 229, G > R) and read as "no theme installed".
+
+         HOVER IGNITES, like 重燃赤, and for the same measurable reason. Ink needs
+         L >= 19.75% to clear AA on the chip, and the step a press would take
+         downward — #6c5cf0, ΔL* -6.6, the same size as the yellow and cyan dips —
+         seats ink at 3.99:1. Both low-luminance palettes therefore fail at
+         almost exactly the same number, which is why both go up: #8e82ff takes
+         ink to 6.12:1 and is a visible step (ΔL* +5.7).
+
+         MEASURED (worst surface of each role):
+           ink #101110 on the accent          5.04:1   (solid chips/buttons, AA)
+           accent as dark-mode ink/text       4.66:1   on #181a18 — above the 3
+             icon floor and above the 4.5 text floor, but the tightest number in
+             the whole palette: the turn-status gradient reads this exact value,
+             so it is the one to re-measure before touching anything here
+           accent as TEXT on cream            3.05:1   — a fill, not a text step,
+             so paper mode uses #2831cc for accent-as-text (7.11:1)
+           turn status, light  #2831cc / #121a72   7.11 / 12.05
+           turn status, dark   #7d6fff / #c6bfff   4.66 / 10.25
+             (the dark mid band lifts like cyan's and red's: indigo has almost no
+             headroom below #7d6fff either)
+
+         GLOW. The one palette whose alphas are the stock blue's own (0.08 /
+         0.10): the hue IS that family, so |ΔY| 8.58 and 10.77 land inside the
+         9.90 / 11.28 budget with no tuning at all — the first palette where the
+         hero needed nothing.
+
+         ON PAPER THE PALETTE RETURNS TO THE ART. #2831cc is the key art's
+         #0a06d0 brought UP just far enough to hold paper text. The other three
+         palettes darken their hue to survive cream; this one is already dark and
+         only has to climb — which is also why it has the deepest accent-as-text
+         step of the four. */
+      body.theme-endfield-abyss {
+        --edge-accent: #7d6fff;
+        /* Same colour, channel-list form, for the ~30 rgba() washes. */
+        --edge-accent-rgb: 125, 111, 255;
+        /* The IGNITION step — see the note above; brighter, not deeper. */
+        --edge-accent-deep: #8e82ff;
+        /* The fill step that carries paper text on cream (7.11:1), and the value
+           the art itself uses — #0a06d0 lifted, not a different blue. */
+        --edge-accent-onpaper: #2831cc;
+        --edge-status-light: #2831cc;
+        --edge-status-light-mid: #121a72;
+        --edge-status-dark: #7d6fff;
+        --edge-status-dark-mid: #c6bfff;
+        --edge-glow-light: 0.08;
+        --edge-glow-dark: 0.1;
+      }
+      /* ---------- 基石蓝 (The Foundation, #4b93ff) ----------
+         Requested in issue #46 with a key art attached: seven figures in blue and
+         white before a winged reliquary, everything on a field of #000008 – #181828.
+         The art carries TWO blues and the choice between them is the whole design:
+           · robe/field blue  #2a3cd2  (hue 234, most saturated colour in the frame)
+           · reliquary light  #6eb9ff  (hue 208, the highlight the eye lands on)
+         The field blue is unusable as a chip for the same reason 浸蓝's #0a06d0 was —
+         it sits at 1.8:1 on this palette's near-black — and it also lands within
+         12 degrees of 浸蓝's accent, i.e. a fifth palette the user cannot tell from
+         the fourth. So the accent is the RELIQUARY LIGHT, taken down its own hue
+         until it can carry ink: #6eb9ff at L* 72 becomes #4b93ff at L* 61.
+         Hue stays at 216 — inside the 208–234 band the art itself occupies, and far
+         enough from the app's own royal blue (#4d6bfe, hue 229, G < R) that a chip
+         cannot be mistaken for "no theme installed". This is the only palette whose
+         accent is darker than the colour it was sampled from; the other four climb.
+
+         HOVER IGNITES, for the third time, and this is the honest reason: the dip
+         used by 谷地黄 and 武陵青 (ΔL* -6.6) still measures 4.95:1 under ink, so it
+         would be legal — but it leaves 0.45 of headroom on the most-reused pairing
+         in the theme, and the next nudge of the accent eats it. The light goes up
+         instead (#7ab2ff, ΔL* +7, ink 8.69:1), which is also the only direction the
+         reference ever moves: every blue in that frame is light coming out of
+         something.
+
+         MEASURED (worst surface of each role):
+           ink #101110 on the accent          6.23:1   (solid chips/buttons, AA)
+           accent as dark-mode ink/text       5.76:1   on #181a18
+           accent as TEXT on cream            2.47:1   — a fill, never a text step,
+             so paper mode uses #1b3fb0 for accent-as-text (7.16:1)
+           turn status, light  #1b3fb0 / #0b2a74   7.16 / 10.69
+           turn status, dark   #4b93ff / #a9c6ff   5.76 / 10.18
+             (the dark mid band lifts like the other three: the icy #a9c6ff is the
+             art's own white-blue highlight, not an invented tint)
+
+         GLOW. Alphas are lower than the stock 0.08 / 0.08 on the dark side because
+         this is the brightest accent of the five: |ΔY| 7.37 light and 10.44 dark
+         against a 9.90 / 11.28 budget. 0.09 dark would have read at 11.1, inside the
+         budget but on its edge; 0.085 keeps a breath of room.
+
+         WORDMARK. This palette is the reason the background word is a variable at
+         all — the requester asked for "The Foundation" in the background instead of
+         "Endfield" (see the watermark section below). 5.3vw is not a guess: at the
+         shipped 9.5vw / 0.1em tracking, "ENDFIELD" sets 5.70em wide, so matching
+         that measure for the 13-glyph "THE FOUNDATION" (10.24em) needs 5.30vw. */
+      body.theme-endfield-foundation {
+        --edge-accent: #4b93ff;
+        /* Same colour, channel-list form, for the ~30 rgba() washes. */
+        --edge-accent-rgb: 75, 147, 255;
+        /* The IGNITION step — see the note above; brighter, not deeper. */
+        --edge-accent-deep: #7ab2ff;
+        /* Blue under ink is 2.47:1, so light-mode text on a filled accent is paper.
+           This is the fill step that still separates from cream: 7.16:1. */
+        --edge-accent-onpaper: #1b3fb0;
+        --edge-status-light: #1b3fb0;
+        --edge-status-light-mid: #0b2a74;
+        --edge-status-dark: #4b93ff;
+        --edge-status-dark-mid: #a9c6ff;
+        --edge-glow-light: 0.08;
+        --edge-glow-dark: 0.085;
+        /* The one palette that renames the decoration rather than recolouring it. */
+        --edge-wordmark: 'THE FOUNDATION';
+        --edge-wordmark-size: 5.3vw;
+      }
+      /* Token-derived aliases. These MUST be on body, not :root — see above. */
+      body {
+        --edge-signal: var(--edge-accent);
+        --edge-signal-dim: rgba(var(--edge-accent-rgb), 0.7);
+        --edge-paper: var(--dsw-alias-bg-base);
+        --edge-panel: var(--dsw-alias-bg-layer-1);
+        --edge-line: var(--dsw-alias-border-l1);
+        --edge-soft: var(--dsw-alias-bg-layer-2);
+        /* The theme's own face. THREE things are deliberate here.
+
+           (1) THE THEME STACK LEADS, with --dsw-font-family as a trailing
+               fallback — and this ORDER was measured, not guessed. On this host
+               the app's token renders in Segoe UI while the theme's stack renders
+               Arial (same string, 81.688px vs 84.516px — measured by
+               test/font-scope.test.js), so reading the token FIRST would silently
+               repaint the watermark and the settings panel in a different face
+               and invalidate every Arial-based proportion measured for the brand
+               block. Leading with the theme stack keeps those surfaces exactly
+               as they render today, which is what this fix has to promise: the
+               request is to stop RESTYLING THE WHOLE APP, not to re-type the
+               theme.
+           (2) THE TOKEN IS STILL HONOURED, which is the protocol half of the
+               requirement: it is read, not ignored, and it is what applies on a
+               host with no Arial/Narrow/PingFang/YaHei at all — so a system
+               carrying neither the theme stack nor a configured root font still
+               lands on the app's stack instead of an arbitrary generic. A user
+               who deliberately configures a root font family therefore still
+               reaches the theme's own elements. If a future author wants the
+               world's configuration to win OUTRIGHT over the theme face, swapping
+               the two halves of this declaration is the whole change — say so in
+               the commit, because it re-types the theme's own surfaces.
+           (3) IT IS DECLARED ON body, NOT :root, for the same reason the aliases
+               above are — see the app-token note higher up. The var() fallback is
+               not decoration either: a custom property that substitutes a token
+               missing at the element it is READ from computes to nothing, the
+               trap that already shipped once with --edge-line
+               (test/probe-edge-line.js). Resolving where the value is used cannot
+               hit it. */
+        --edge-font: Arial, "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif, var(--dsw-font-family);
+      }
+       /* ---------- where the theme's face is applied, and where it is NOT ----------
+          Only elements this theme created or owns. Every one of the two is a
+          node the theme injected itself, so a third-party widget can never be an
+          ancestor or a descendant of one of them — unless it attaches INSIDE the
+          watermark, which it does not: that layer is pointer-events:none,
+          aria-hidden chrome.
+           [data-endfield-watermark] the ENDFIELD wordmark
+           .endfield-settings      the 「终末地主题设置」 panel root
+         Deliberately NOT on body: the app renders its UI root font from
+         var(--dsw-font-family) on body, and a body font-family here would
+         re-break every installed widget exactly as the old :root override did. */
+       [data-endfield-watermark],
+      .endfield-settings {
+        font-family: var(--edge-font);
+        font-feature-settings: "tnum" 1, "ss01" 1;
+        font-variant-ligatures: no-common-ligatures;
+      }
+      /* The persist-mode watermark is a z-index:-1 child of the conversation column.
+         Two properties are needed on that column, and only while the mark is mounted
+         there (the :has() guard makes this a no-op whenever the feature is off):
+           isolation: isolate — without a stacking context, z-index:-1 escapes to the
+             nearest ancestor context and paints behind the column's own opaque
+             background, i.e. invisible.
+           position: relative — the column ships as position:static, so an absolutely
+             positioned child would resolve against the app frame instead and spill
+             across the sidebar. This makes the column the containing block so
+             inset:0 means "exactly this column".
+         Every absolute descendant the app itself renders (header:after, tab:after,
+         heroGlow, the overlay composer seat) already has a positioned ancestor
+         nearer than this column, so their containing blocks are unchanged. */
+      /* Suffix-only match: the :has(>) guard pins this to exactly the element the
+         JS mounted the watermark into (only the conversation column or the app
+         frame ever hosts it), so the broad '_root' suffix cannot over-match. */
+      [class$='_root']:has(> [data-endfield-watermark]) {
+        isolation: isolate;
+        position: relative;
+      }
+      /* The persist FALLBACK mounts inside the app FRAME on pages with no
+         conversation column (a full-page settings view). Same reason as the rule
+         above: without isolation, the mark's z-index:-1 escapes to the root
+         stacking context and paints below the frame's own opaque background —
+         i.e. it never shows, which is exactly what the old body-level fallback
+         did. The frame is already position:relative (see the contour notes), so
+         isolation alone is enough here. The :has() guard keeps the frame's
+         stacking behaviour stock whenever the mark is not mounted in it. */
+      [class*='_frame']:has(> [data-endfield-watermark]) {
+        isolation: isolate;
+      }
+      /* The mark sits behind text, so it must never intercept selection or clicks. */
+      [data-endfield-watermark] {
+        pointer-events: none !important;
+      }
+      /* ---------- watermark strength, per colour scheme ----------
+         One variable per scheme instead of one number in JS, because the two
+         schemes genuinely need different alphas and a scheme flip must re-resolve
+         with no JS involved.
+
+         Computed, not eyeballed — contrast of the composited ink against its own
+         background (the mark is always BEHIND text, so this measures how loudly
+         the decoration competes for attention, never foreground readability):
+
+              alpha | dark #101110  | light #e8e8e2
+              0.07  | 1.171 : 1     | 1.152 : 1
+              0.085 | 1.215 : 1     | 1.186 : 1
+              0.10  | 1.278 : 1     | 1.225 : 1
+              0.13  | 1.406 : 1     | 1.310 : 1   <- previous dark value
+              0.16  | 1.541 : 1     | 1.398 : 1   <- previous persist value
+
+         Dark mode is the reported problem: adding luminance to a near-black page
+         makes the wordmark read far louder than the same alpha subtracted from
+         cream, and at 0.13/0.16 it visibly cluttered the UI. Dark therefore drops
+         to 0.085 (1.215:1) — still clearly present, no longer competing. Light
+         keeps more strength (0.13) because cream needs it to register at all;
+         1.310:1 there looks quieter than 1.215:1 on black.
+         Floor is ~1.06:1, below which the mark reads as absent. */
+      body {
+        --edge-wm-alpha: 0.13;
+        /* What the mark SAYS, and how big. Both are variables for one reason: 基石蓝
+           asks for a different name in the same decorative role, and a second copy of
+           the rule behind body.theme-endfield-foundation would be two places to keep
+           in sync with the JS that sizes the element.
+           The size travels with the word instead of being fixed, because the marks
+           must occupy the same measure (5.70em) or the wider one clips at the frame
+           edge. See the foundation block for the arithmetic. */
+        --edge-wordmark: 'ENDFIELD';
+        --edge-wordmark-size: 9.5vw;
+      }
+      body[data-ds-dark-theme] {
+        --edge-wm-alpha: 0.085;
+      }
+      /* Translation-proof glyphs: the wordmark is drawn from the CSS 'content'
+         property, not a DOM text node, so page translators (which walk text nodes)
+         have nothing to rewrite — the brand name cannot be turned into "终末地" or
+         similar. The element's own text stays empty; ::before carries the letters. */
+      [data-endfield-watermark]::before {
+        /* Still CSS-generated, so page translators (which walk text nodes) have
+           nothing to rewrite; only the source string became a variable, so 基石蓝
+           can print THE FOUNDATION through the identical rule. */
+        content: var(--edge-wordmark, 'ENDFIELD');
+        display: block;
+        white-space: nowrap;
+      }
+      /* ================= contour background sheet =================
+         The layer is a child of the app frame. Every rule here is gated on the
+         frame actually CONTAINING the layer, so with the feature off none of it
+         matches and the app keeps its stock backgrounds exactly.
+
+         The wrapper is inset:0 / z-index:0 inside a frame that is position:relative
+         and creates no stacking context, so it paints above the frame's own
+         background and below every positioned descendant. */
+      [data-endfield-contour] {
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+        pointer-events: none;
+        overflow: hidden;
+      }
+      [data-endfield-contour] canvas {
+        position: absolute;
+        top: 0;
+        left: 0;
+        pointer-events: none;
+      }
+      /* Why these three transparency rules exist. Measured from the app's own
+         stylesheets: the frame, the conversation column and the details column each
+         paint an OPAQUE var(--dsw-alias-bg-base). Any of them left opaque hides the
+         sheet completely on a real page, which is exactly why the existing
+         watermark has to mount INSIDE the conversation column instead.
+         Clearing them is safe and colour-neutral: the frame itself still supplies
+         bg-base underneath, so the composited result is unchanged except that the
+         contour is now visible through it. */
+      [class*='_frame']:has(> [data-endfield-contour]) {
+        background: transparent !important;
+      }
+      /* WHY _centerCol / _rightbarCol and not a bare [class$='_root']: the current
+         build renders hundreds of '*_root' classes and many of them carry an
+         opaque background (trajectory bar, sidebar root, right-panel content, …).
+         Only the conversation column (inside the centre column) and the right
+         column may be cleared, so the columns scope the match. Both column
+         suffixes are unique to the layout frame
+         (@deepseek-ai/dsh-client-ui-layout/AppFrame.module.css).
+
+         0.1.x -> 0.2 MIGRATION. The right column used to be _detailsCol with the
+         opaque surface on an inner '*_root'; on 0.2 it is _rightbarCol and the
+         background sits ON THE COLUMN ITSELF, while the inner panel
+         (OUqwTW_panel in @deepseek-ai/dsh-client-ui-sidebar-right) has no
+         background at all. So the old
+             [class$='_detailsCol'] [class$='_root']
+         selector matched nothing twice over: the column suffix is gone AND the
+         element that needs clearing is now the column, not a descendant. Left
+         as-is, the right panel painted an opaque bg-base straight over the
+         contour sheet whenever it was open. */
+      [class*='_frame']:has(> [data-endfield-contour]) [class$='_centerCol'] [class$='_root'],
+      [class*='_frame']:has(> [data-endfield-contour]) [class$='_rightbarCol'] {
+        background: transparent !important;
+      }
+      /* The sidebar reads --dsw-specific-sidebar-fill, which this theme sets to the
+         SAME value as --dsw-alias-bg-base, so clearing it shifts no colour and
+         simply lets the sheet run behind the sidebar as one continuous field. */
+      [class*='_frame']:has(> [data-endfield-contour]) [class$='_sidebarCol'] {
+        background: transparent !important;
+      }
+      /* Composer seat (issue #36). The app veils the region behind the input so
+         messages scrolling up out of the conversation fade away instead of being
+         cut off by the composer's top edge:
+             .*_root[data-phase=active] .*_composerSeat
+             .*_embeddedBody[data-content-phase=active] .*_composerSeat {
+               background: linear-gradient(180deg,
+                 color-mix(in srgb, var(--dsw-alias-bg-base) 0%, transparent) 0px,
+                 var(--dsw-alias-bg-base) 36px) }
+         CSS extends a gradient's last stop to the end of the box, so everything
+         below 36px is solid bg-base: an opaque band lying across the sheet. The
+         theme answered that by re-running the same ramp at 82% alpha, which dulls
+         the contour to roughly a fifth of its edge contrast (the report measures
+         33 -> 4-6). A near-opaque layer over the sheet washes the lines out no
+         matter how it is shaped, because the sheet is BELOW both the content and
+         the veil.
+
+         So the seat is cleared outright, like the frame, the columns and the
+         sidebar above: one continuous sheet, no belt behind the input. The input
+         card itself (.RlGAzG_card) keeps its own opaque --dsw-specific-input-major
+         surface, so the composer still reads as a surface — what changes is that
+         messages now meet the card's edge squarely instead of dissolving into it.
+         That is the whole trade-off, and this one declaration is the lever: to buy
+         the soft fade back, put a gradient here and accept the lines being dulled
+         in the seat. Sheet continuity is the theme's stated priority throughout
+         this section; this is the same call made once more.
+
+         PHASE GATING. The app paints the veil in the active phase only, and the
+         hero (new-session) phase paints none at all — the hero composer is a
+         centred card that covers nothing. The previous rule applied in every
+         phase, so the hero page carried a veil the app never draws. Matching the
+         app's own two phases means the theme only ever overrides a background the
+         app actually set. */
+      [class*='_frame']:has(> [data-endfield-contour]) :is([data-phase='active'], [data-content-phase='active']) [class$='_composerSeat'] {
+        background: transparent !important;
+      }
+      /* Session-list bottom fade (issue #36). @deepseek-ai/dsh-client-ui-workspace
+         paints a 24px span at the bottom of the sidebar tree:
+             .*_fade { background: linear-gradient(to bottom, transparent,
+                       var(--dsw-specific-sidebar-fill)); height: 24px;
+                       position: absolute; bottom: 0 }
+         and this theme sets --dsw-specific-sidebar-fill to exactly the colour of
+         --dsw-alias-bg-base (see the sidebar rule above), so that span is an opaque
+         end-stop across the full sidebar width. With the contour on it cuts a belt
+         out of the sheet under the last session rows — the second band reported.
+
+         Matched by the '_fade' SUFFIX, never the '_fade' substring: the workspace
+         bundle also ships _fadeTop / _fadeBottom and a _fade-in keyframe elsewhere,
+         and only the suffix anchor keeps them out of reach.
+
+         TRADE-OFF, stated rather than hidden: clearing this background drops the
+         app's fade-out of the last session rows, so when the list overflows the
+         final row meets the account row with no gradient. The continuous sheet is
+         this theme's stated priority for the sidebar (see the sidebarCol rule
+         above); preferring list-overflow legibility instead means reverting this
+         one rule and accepting the belt. */
+      [class*='_frame']:has(> [data-endfield-contour]) [class$='_sidebarCol'] [class$='_fade'] {
+        background: transparent !important;
+      }
+      /* Windows title bar (issue #36). Two opaque layers stack over the top 40px on
+         Windows and BOTH have to go, or the sheet is still invisible there:
+           1. page side — [data-windows-titlebar] .*_frame:before paints
+              var(--dsw-specific-sidebar-fill) across the title-bar strip (the
+              frame's own background, which uses the same colour, is already
+              cleared by the rule above);
+           2. native side — Electron's title-bar overlay, which the desktop shell
+              colours from a hidden probe element it appends to <body>: the probe
+              carries background-color: var(--dsw-specific-sidebar-fill) inline,
+              and the shell pushes its COMPUTED background through
+              setTitleBarOverlay(). That overlay is drawn by the OS above the web
+              content, so no page-level rule can uncover the sheet through it.
+         Page side first: */
+      [class*='_frame']:has(> [data-endfield-contour])::before {
+        background: transparent !important;
+      }
+      /* Native side. The probe's declaration is inline and carries no !important,
+         and an author !important declaration outranks a normal inline one, so
+         overriding ONLY its background-color reports a fully transparent colour to
+         setTitleBarOverlay() and the OS overlay stops covering the sheet.
+
+         WHY 'color' IS LEFT ALONE: the same probe reports the overlay's symbol
+         colour, so a transparent symbol colour would erase the window buttons.
+         Only the background is overridden here, which keeps their contrast.
+
+         WHY html:has() AND NOT the frame anchor used elsewhere: the probe is a
+         child of <body>, outside the app frame, so no frame-anchored gate can
+         reach it. The gate keys off the contour layer this theme mounts, so with
+         the feature off nothing matches and the probe is left exactly as written.
+
+         WHAT IS NOT PROVEN HERE: the probe is matched through its inline style TEXT
+         (style*='--dsw-specific-sidebar-fill'), and that match is locked against
+         the preload source by test/titlebar-probe.test.js — a tripwire for the next
+         shell rewrite, not a render on a real Windows window. If the pattern ever
+         stops matching, the fallback is to report the opaque bg-base colour instead
+         (uniform strip, contour not visible through it), never a half-transparent
+         strip. */
+      html:has([data-endfield-contour]) body > span[style*='--dsw-specific-sidebar-fill'] {
+        background-color: transparent !important;
+      }
+      /* Optional bounded frost. No full-window blur, nested filters or animation. */
+      body[data-endfield-glass] {
+        --edge-glass-fill: 248 247 240;
+        --edge-glass-alpha: .8;
+        --edge-glass-blur: 14px;
+        --edge-glass-edge: rgb(255 255 255 / .65);
+        --edge-glass-sheen: rgb(255 255 255 / .35);
+      }
+      body[data-endfield-glass][data-ds-dark-theme] {
+        --edge-glass-fill: 31 36 34;
+        --edge-glass-alpha: .76;
+        --edge-glass-edge: rgb(255 255 255 / .18);
+        --edge-glass-sheen: rgb(255 255 255 / .07);
+      }
+      body[data-endfield-glass='subtle'] { --edge-glass-alpha: .68; --edge-glass-blur: 8px; }
+      body[data-endfield-glass='strong'] { --edge-glass-alpha: .9; --edge-glass-blur: 22px; }
+      body[data-endfield-glass='subtle'][data-ds-dark-theme] { --edge-glass-alpha: .64; }
+      body[data-endfield-glass='strong'][data-ds-dark-theme] { --edge-glass-alpha: .88; }
+      /* WHY [data-sidebar-right-open]: the docked right panel div (SidebarPanel)
+         is position:absolute; top:0;bottom:0;right:0 and stays in the DOM even
+         when collapsed — only its inner [data-dockkit-host=dock] child is slid
+         off-screen with visibility:hidden. Frosting the bare 'push' panel would
+         leave an opaque glass rectangle covering the right half of the screen
+         while collapsed, so frost it only when the panel is expanded. */
+      /* WHY no backdrop-filter on [data-composer-card]: a backdrop-filter (like
+         any filter) makes the element the containing block for position:fixed
+         descendants. The send-button tooltip is fixed-positioned from viewport
+         coords, so blurring the card resolved its coords against the shrunk
+         card box — pushing it past the card's right edge and making its
+         ResizeObserver re-measure in a loop (visible layout jitter). The card
+         keeps the same opaque glass fill without the filter; the docked panel
+         hosts no fixed tooltip so it can keep the real frost. See glass.md. */
+      body[data-endfield-glass]
+        :is([data-composer-card], [data-sidebar-right-panel='push'][data-sidebar-right-open]) {
+        background-color: rgb(var(--edge-glass-fill) / var(--edge-glass-alpha)) !important;
+        background-image: linear-gradient(145deg, var(--edge-glass-sheen), transparent 58%),
+          radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--edge-accent) 10%, transparent), transparent 75%) !important;
+        --dsw-elevation-stroke-color: var(--edge-glass-edge);
+      }
+      body[data-endfield-glass] [data-sidebar-right-panel='push'][data-sidebar-right-open] {
+        -webkit-backdrop-filter: blur(var(--edge-glass-blur)) saturate(1.05);
+        backdrop-filter: blur(var(--edge-glass-blur)) saturate(1.05);
+      }
+      body[data-endfield-glass] [data-slot='sidebar'] > div {
+        background-image: linear-gradient(145deg, var(--edge-glass-sheen), transparent 58%),
+          radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--edge-accent) 8%, transparent), transparent 75%);
+        box-shadow: inset -1px 0 0 var(--edge-glass-edge);
+      }
+      @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+        body[data-endfield-glass]
+          :is([data-composer-card], [data-sidebar-right-panel='push'][data-sidebar-right-open]) {
+          background-color: rgb(var(--edge-glass-fill) / .96) !important;
+        }
+      }
+      @media (prefers-reduced-transparency: reduce) {
+        body[data-endfield-glass]
+          :is([data-composer-card], [data-sidebar-right-panel='push'][data-sidebar-right-open]) {
+          background-color: rgb(var(--edge-glass-fill)) !important;
+          -webkit-backdrop-filter: none; backdrop-filter: none;
+        }
+      }
+      /* The composer card never gets a backdrop-filter in any tier or media state
+         (fixed-descendant containing block — see the WHY comment above). */
+      ::selection {
+        color: #000;
+        background: var(--edge-signal, var(--edge-accent));
+      }
+      /* Square corners (default): zero EVERY classed element, then restore circles/pills below.
+         body.theme-endfield-round disables all of this and restores app-native rounding. */
+      body:not(.theme-endfield-round) button,
+      body:not(.theme-endfield-round) input,
+      body:not(.theme-endfield-round) textarea,
+      body:not(.theme-endfield-round) select,
+      body:not(.theme-endfield-round) [role='button'],
+      body:not(.theme-endfield-round) [role='dialog'],
+      body:not(.theme-endfield-round) [role='menu'],
+      body:not(.theme-endfield-round) [role='tooltip'],
+      body:not(.theme-endfield-round) [role='tab'] {
+        border-radius: 0 !important;
+      }
+      body:not(.theme-endfield-round) [class] {
+        border-radius: 0 !important;
+      }
+      body:not(.theme-endfield-round) [class*='avatar'],
+      body:not(.theme-endfield-round) [class*='Avatar'],
+      body:not(.theme-endfield-round) [class*='spinner'],
+      body:not(.theme-endfield-round) [class*='Spinner'],
+      body:not(.theme-endfield-round) [class*='dot'],
+      body:not(.theme-endfield-round) [class*='Dot'],
+      body:not(.theme-endfield-round) [class*='actionButton' i],
+      body:not(.theme-endfield-round) [class$='_iconButton'] {
+        border-radius: 50% !important;
+        /* The host roots corner-shape at superellipse(1.5) (Chrome 139+ draws
+           corners as squircles). 50% of a square is only a CIRCLE when the
+           shape is round, so every re-circled element must say so too. */
+        corner-shape: round !important;
+      }
+      /* Hover feedback should track the pointer immediately; the app's broad
+         transition rule otherwise makes colour changes feel delayed. */
+      button,
+      [role='button'] {
+        transition: none !important;
+      }
+      body:not(.theme-endfield-round) [class*='scrollbar'],
+      body:not(.theme-endfield-round) [class*='Scrollbar'] {
+        border-radius: 0 !important;
+      }
+      * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--edge-line) transparent;
+      }
+      /* Issue #43: the app draws the conversation-width drag indicator with a
+         gradient whose two solid stops are var(--dsw-alias-scrollbar-bg-l1). The
+         theme sets that token (and l2) to transparent so it can paint its own
+         scrollbars — and the handle is the ONLY consumer of l1 that is not a
+         scrollbar thumb, so the line is still painted on hover / while dragging,
+         at opacity 1, in transparent. That is the whole bug.
+
+         WHY NOT JUST UN-TRANSPARENT THE TOKEN. The app spends --dsw-alias-
+         scrollbar-bg-l2 in 45 rules and l1 in 3; every one but this gradient is a
+         thumb (--dsh-scrollbar-thumb). Handing the token back a colour would
+         repaint every themed scrollbar to the app's stock grey, i.e. trade one
+         visible regression for another. So the token stays transparent and the
+         handle is repainted on its own.
+
+         COLOUR: --dsw-alias-label-primary, the exact pair the app already uses for
+         its own line (#0f1115 on cream, #f9fafb on near-black — 15.35:1 / 18.11:1
+         against their papers). The theme never remaps that token globally, and
+         reading it means both schemes and both palettes come out right without a
+         second rule or a backing plate.
+
+         GEOMETRY: none. Width, radius, offsets and the pointer-y math stay the
+         app's; only the two colour stops change, so the handle cannot grow into
+         the transcript column.
+
+         ANCHORS: [data-width-handle] is the e2e hook the app declares on both
+         handles; the class is matched as a SUBSTRING because a suffix match dies
+         the day upstream appends a second class (the 0.1.2-rc.1 lesson). */
+      :is([data-width-handle], [class*='_widthHandle']):after {
+        background: linear-gradient(
+          to bottom,
+          transparent calc(var(--dsh-width-handle-pointer-y, 50%) - 36px),
+          var(--dsw-alias-label-primary) calc(var(--dsh-width-handle-pointer-y, 50%) - 8px),
+          var(--dsw-alias-label-primary) calc(var(--dsh-width-handle-pointer-y, 50%) + 8px),
+          transparent calc(var(--dsh-width-handle-pointer-y, 50%) + 36px)
+        );
+      }
+      /* ---------- Light mode: deepen tertiary/secondary labels for icon visibility ---------- */
+      body:not([data-ds-dark-theme]) {
+        --dsw-alias-label-tertiary: #6a6d68;
+        --dsw-alias-label-caption: #5a5d58;
+        --dsw-alias-label-dimmed: #9a9d98;
+        --edge-btn-muted: #dcddd6;
+      }
+      /* ---------- light mode: keep the accent as a SIGNAL, not as text ----------
+         Issue #44. The composer's quoted selection takes its colour from
+         --dsw-alias-state-business-primary, i.e. the app's brand blue. The light
+         palette remaps that token to ink (#101110) so buttons, status dots and the
+         rest of the blue chrome read as a darkroom instrument — and the quote goes
+         with it, landing 0.7 L* away from body text at 16.84:1. Nothing is
+         unreadable; the QUOTING ACTION stops being visible, which is the point of
+         the colour.
+
+         WHY NOT FIX THE TOKEN. Button fills, status dots and the focus ring's
+         ancestry all read it; a per-consumer repaint is the only change that does
+         not drag one of them back to blue. So the token stays ink and the quote
+         gets its own two-tone: ink on a 55% accent wash (16.4:1 on 谷地黄, 9.9:1
+         on 武陵青). The signal is carried by HUE — yellow or cyan behind black
+         type — which is exactly the axis the palette owns, and it needs no third
+         colour that would have to be re-measured per palette.
+
+         NO PADDING, deliberately: the excerpt is a single-line ellipsis box inside
+         the composer row, and inline padding here would widen its measured box.
+         This sheet has never reflowed the app, and it does not start for a chip.
+         (radius only rounds the wash's ends.)
+
+         Dark needs no rule: there the token already resolves to the accent
+         (13.97:1), so the quote is signal-yellow text today and stays that way.
+         The anchor is the app's declared attribute on the excerpt itself,
+         data-quote-preview — matching the excerpt rather than a parent also keeps
+         this rule from depending on how deeply the row nests it. */
+      body:not([data-ds-dark-theme]) [data-quote-preview] {
+        color: var(--dsw-alias-label-primary);
+        background: rgba(var(--edge-accent-rgb), 0.55);
+        border-radius: 3px;
+      }
+      /* The same token, the same defect, one row over: the ref chip that carries a
+         file / skill / command name is also business-primary, so on cream it turns
+         into body text and stops reading as a reference. --edge-status-light is the
+         palette's own deep step for accent-as-text on paper (#6b5d00 谷地黄 5.35:1,
+         #006a6a 武陵青 5.22:1) — already measured, already the value the turn-status
+         gradient uses, and it switches with the palette for free. Dark is already
+         the accent (the same 13.97:1 the quote gets), so it is out of scope. */
+      body:not([data-ds-dark-theme]) [data-ref-chip] {
+        color: var(--edge-status-light);
+      }
+      /* ---------- Neutralize remaining DeepSeek brand blues ---------- */
+      body {
+        --dsw-static-deepseek-50: #dcddd6;
+        --dsw-static-deepseek-100: #dcddd6;
+        --dsw-static-deepseek-200: #d8d9d5;
+        --dsw-static-deepseek-300: #c8cac5;
+        --dsw-static-deepseek-400: #757874;
+        --dsw-static-deepseek-450: var(--edge-accent-onpaper);
+        --dsw-static-deepseek-500: #101110;
+        --dsw-static-deepseek-600: #101110;
+        --dsw-static-deepseek-800: #3a3c38;
+        --dsw-static-deepseek-900: #2a2c2a;
+        --dsw-static-blue-900: #101110;
+        --dsw-alias-button-info-fill: #101110;
+        --dsw-alias-button-info-hover: #2a2b28;
+        --dsw-alias-state-business-primary: #101110;
+        --dsw-alias-state-business-tertiary: rgba(var(--edge-accent-rgb), 0.14);
+        --dsw-alias-brand-primary-new-colorprimary-new-color: #101110;
+        --dsw-alias-label-primary-bluish: #101110;
+        --dsw-specific-bubble: #f2f2ec;
+        --dsw-specific-bubble-highlight: #dcddd6;
+        --dsw-specific-sidebar-nav-item-active-accent: #101110;
+        --dsw-alias-interactive-bg-hover-accent: rgba(var(--edge-accent-rgb), 0.14);
+        --dsw-alias-border-l3: #b6b8b3;
+        --dsw-alias-border-l4: #9a9d98;
+      }
+      body[data-ds-dark-theme] {
+        --dsw-static-deepseek-50: #242624;
+        --dsw-static-deepseek-100: #242624;
+        --dsw-static-deepseek-200: #2f312e;
+        --dsw-static-deepseek-300: #3a3c38;
+        --dsw-static-deepseek-400: #898d89;
+        --dsw-static-deepseek-450: var(--edge-accent);
+        --dsw-static-deepseek-500: #f5f5f0;
+        --dsw-static-deepseek-600: #d8d9d5;
+        --dsw-static-deepseek-800: #343633;
+        --dsw-static-deepseek-900: #242624;
+        --dsw-static-blue-900: #f5f5f0;
+        --dsw-alias-button-info-fill: var(--edge-accent);
+        --dsw-alias-button-info-hover: var(--edge-accent);
+        --dsw-alias-state-business-primary: var(--edge-accent);
+        --dsw-alias-state-business-tertiary: rgba(var(--edge-accent-rgb), 0.22);
+        --dsw-alias-brand-primary-new-colorprimary-new-color: var(--edge-accent);
+        --dsw-alias-label-primary-bluish: #f5f5f0;
+        --dsw-specific-bubble: #181a18;
+        --dsw-specific-bubble-highlight: #242624;
+        --dsw-specific-sidebar-nav-item-active-accent: var(--edge-accent);
+        --dsw-alias-interactive-bg-hover-accent: rgba(var(--edge-accent-rgb), 0.22);
+        --dsw-alias-border-l3: #4f534f;
+        --dsw-alias-border-l4: #5f6460;
+        --edge-btn-muted: #3a3c38;
+      }
+      /* ---------- Signal yellow everywhere (light: visible but soft) ---------- */
+      body {
+        --dsw-alias-interactive-bg-hover: rgba(var(--edge-accent-rgb), 0.16);
+        --dsw-alias-interactive-bg-active: rgba(var(--edge-accent-rgb), 0.26);
+        --dsw-alias-interactive-bg-hover-solid: var(--edge-accent);
+        --dsw-alias-bg-multi-select: rgba(var(--edge-accent-rgb), 0.16);
+        --dsw-alias-bg-skeleton: rgba(var(--edge-accent-rgb), 0.12);
+        --dsw-alias-markdown-citation: rgba(var(--edge-accent-rgb), 0.16);
+        --dsw-alias-markdown-code-block-banner: rgba(var(--edge-accent-rgb), 0.10);
+        --dsw-alias-markdown-code-segment-selected: rgba(var(--edge-accent-rgb), 0.22);
+        --dsw-alias-markdown-code-segment-unselected: rgba(var(--edge-accent-rgb), 0.06);
+        --dsw-alias-markdown-inline-code: rgba(var(--edge-accent-rgb), 0.14);
+        --dsw-alias-markdown-tag: rgba(var(--edge-accent-rgb), 0.18);
+        --dsw-alias-scrollbar-bg-l1: transparent;
+        --dsw-alias-scrollbar-bg-l2: transparent;
+        --dsw-alias-scrollbar-hover-l1: var(--edge-accent);
+        --dsw-alias-scrollbar-hover-l2: var(--edge-accent);
+        --dsw-specific-sidebar-nav-item-active: rgba(var(--edge-accent-rgb), 0.16);
+        --dsw-specific-sidebar-nav-item-hover: rgba(var(--edge-accent-rgb), 0.12);
+      }
+      body[data-ds-dark-theme] {
+        --dsw-alias-interactive-bg-hover: rgba(var(--edge-accent-rgb), 0.18);
+        --dsw-alias-interactive-bg-active: rgba(var(--edge-accent-rgb), 0.28);
+        --dsw-alias-interactive-bg-hover-solid: var(--edge-accent);
+        --dsw-alias-bg-multi-select: rgba(var(--edge-accent-rgb), 0.18);
+        --dsw-alias-bg-skeleton: rgba(var(--edge-accent-rgb), 0.14);
+        --dsw-alias-markdown-citation: rgba(var(--edge-accent-rgb), 0.20);
+        --dsw-alias-markdown-code-block-banner: rgba(var(--edge-accent-rgb), 0.12);
+        --dsw-alias-markdown-code-segment-selected: rgba(var(--edge-accent-rgb), 0.26);
+        --dsw-alias-markdown-code-segment-unselected: rgba(var(--edge-accent-rgb), 0.08);
+        --dsw-alias-markdown-inline-code: rgba(var(--edge-accent-rgb), 0.18);
+        --dsw-alias-markdown-tag: rgba(var(--edge-accent-rgb), 0.22);
+        --dsw-alias-scrollbar-bg-l1: transparent;
+        --dsw-alias-scrollbar-bg-l2: transparent;
+        --dsw-alias-scrollbar-hover-l1: var(--edge-accent);
+        --dsw-alias-scrollbar-hover-l2: var(--edge-accent);
+        --dsw-specific-sidebar-nav-item-active: rgba(var(--edge-accent-rgb), 0.20);
+        --dsw-specific-sidebar-nav-item-hover: rgba(var(--edge-accent-rgb), 0.16);
+      }
+      /* ---------- the two places the accent may NOT be ink (#42, #43) ----------
+         Both are painted by elements the theme does not own, and both used to read
+         --edge-accent directly. That works on the near-black page and fails on
+         cream: #fff500 is 13.97:1 on #202220 and 1.02:1 on the #f2f2ec input card.
+         Pinning the two ANSWERS here, per scheme, keeps the accent token itself
+         untouched (it is still the fill/icon colour everywhere else).
+           --edge-caret       ink in light, accent in dark
+           --edge-focus-ring  the APP's own deepseek-500/400 pair, as literal hex:
+                              a focus ring is a system-level accessibility signal
+                              and already clears its bar on both papers (5.0:1 on
+                              #e8e8e2, 9.2:1 on #101110). Literal, because the
+                              theme remaps --dsw-static-deepseek-500/600 to ink and
+                              accent, so reading that token would loop straight
+                              back to the accent this rule is escaping. */
+      body {
+        --edge-caret: var(--dsw-alias-label-primary);
+        --edge-focus-ring: #4176e6;
+      }
+      body[data-ds-dark-theme] {
+        --edge-caret: var(--edge-accent);
+        --edge-focus-ring: #7aaaff;
+      }
+      /* Issue #42: the caret was the accent in both schemes. A 1px caret paints
+         fine and is simply invisible at 1.02:1 (谷地黄) / 1.70:1 (武陵青) — the
+         report's word was 「光标不可见」, not 「颜色不好看」. Ink on the card is
+         16.4:1; the dark scheme keeps the accent, which is the one scheme where
+         accent-as-ink already measured 13.97:1. */
+      input, textarea, [contenteditable='true'] {
+        caret-color: var(--edge-caret, var(--edge-accent));
+      }
+      /* Issue #43 annex: same defect on the keyboard focus ring — 2px of #fff500
+         hugging a #f2f2ec button is 1.02:1, and the !important also suppressed the
+         app's own blue ring, so Tab navigation had no visible focus at all. The
+         geometry (2px, offset 1px) is the theme's and stays; only the colour goes
+         back to the app's, which is what "no theme installed" looks like. */
+      :focus-visible {
+        outline: 2px solid var(--edge-focus-ring, var(--edge-accent)) !important;
+        outline-offset: 1px;
+      }
+      a {
+        text-decoration-thickness: 1px;
+      }
+      a:hover {
+        text-decoration-color: var(--edge-accent);
+      }
+      body[data-ds-dark-theme] a:hover {
+        color: var(--edge-accent);
+      }
+      ::-webkit-scrollbar {
+        width: 10px;
+        height: 10px;
+      }
+      ::-webkit-scrollbar-thumb {
+        border-radius: 0;
+        background: var(--edge-line);
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: var(--edge-accent) !important;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      /* ---------- Hover text contrast (reference page inversion) ---------- */
+      /* Note: plain buttons are excluded — their own fill/text color must survive hover
+         (e.g. yellow toggle button keeps black text; white-on-dark send button stays white). */
+      :is([role='tab'], [role='menuitem'], [role='option'], [role='link'], [role='treeitem'], [role='checkbox'], [role='switch'], [role='radio'], [role='combobox'], [class*='nav-item' i], [class*='menu-item' i], [class*='list-item' i], [class*='session-item' i], [class*='workspace-item' i], [class*='search-result' i], [class*='item' i], [class*='tab' i], [class*='card' i], [class*='row' i], [class*='tool' i], [class*='composer' i]):hover {
+        color: var(--dsw-alias-label-primary) !important;
+      }
+      /* WHY '_badge' not bare 'badge': app CSS-module badges are '<hash>_badge'
+         (zf92ZW_badge footer, dlU_AG_badge …), but third-party plugins name
+         their own widgets without the underscore word boundary —
+         dsh-codearts-auth paints a 280px .dim-jh-badgePop account card whose
+         EVERY class contains 'badge', so the bare substring hover turned the
+         whole popup solid yellow. Same lesson as the '_add' hook (see
+         selector-guard part 3). */
+      body[data-ds-dark-theme] [class*='_badge' i]:hover,
+      body[data-ds-dark-theme] [class*='_badge' i][data-active] {
+        background: var(--edge-accent) !important;
+      }
+      /* ---------- Dark mode: icon buttons (plus / ellipsis / stop / actions) ---------- */
+      /* The cordis approval trio is EXCLUDED here. Those three buttons carry their own
+         solid fill (signal yellow for approve, error red for decline) from the approval
+         block below, so a signal-yellow glyph renders yellow-on-yellow — an invisible
+         check. A 'body[data-ds-dark-theme] [attr]' selector (0,2,1) also outranks the
+         plain '[data-cordis-approve]' (0,1,0) rules below, so source order cannot undo it:
+         the exclusion has to happen in this selector. Their ink is set below. */
+      body[data-ds-dark-theme] [class$='_iconButton'],
+      body[data-ds-dark-theme] [data-cordis-switch],
+      body[data-ds-dark-theme] [class*='actionButton' i]:not([data-cordis-approve]):not([data-cordis-approve-plugin]):not([data-cordis-decline]) {
+        color: var(--edge-accent) !important;
+      }
+      body[data-ds-dark-theme] [class$='_iconButton']:hover:not(:disabled),
+      body[data-ds-dark-theme] [data-cordis-switch]:hover:not(:disabled),
+      body[data-ds-dark-theme] [class*='actionButton' i]:not([data-cordis-approve]):not([data-cordis-approve-plugin]):not([data-cordis-decline]):hover:not(:disabled) {
+        color: #000 !important;
+        background: var(--edge-accent) !important;
+      }
+      /* ---------- Cordis approval buttons (allow once / allow plugin / decline) ---------- */
+      /* Each button is a solid chip, so its glyph must contrast with its OWN fill:
+         black check on signal yellow, white X on error red. The icons are
+         fill="currentColor" svg paths, so 'color' alone drives the glyph — but the
+         svg/path are also targeted explicitly, because any inherited-color rule that
+         wins on a descendant would otherwise repaint the glyph and hide it again. */
+      [data-cordis-approve],
+      [data-cordis-approve-plugin],
+      [data-cordis-approve] svg,
+      [data-cordis-approve-plugin] svg,
+      [data-cordis-approve] svg path,
+      [data-cordis-approve-plugin] svg path {
+        color: #101110 !important;
+        fill: currentColor !important;
+      }
+      [data-cordis-approve],
+      [data-cordis-approve-plugin] {
+        background: var(--edge-accent) !important;
+      }
+      [data-cordis-decline],
+      [data-cordis-decline] svg,
+      [data-cordis-decline] svg path {
+        color: #fff !important;
+        fill: currentColor !important;
+      }
+      [data-cordis-decline] {
+        background: var(--dsw-alias-state-error-primary) !important;
+      }
+      /* The second check of the double-check icon is dimmed to .7 opacity by the panel's
+         own stylesheet; on the solid chip keep both strokes at full ink. */
+      [data-cordis-approve-plugin] [class$='_doubleCheck'] svg {
+        opacity: 1 !important;
+      }
+      [data-cordis-approve]:hover:not(:disabled),
+      [data-cordis-approve-plugin]:hover:not(:disabled) {
+        background: var(--edge-accent-deep) !important;
+      }
+      [data-cordis-decline]:hover:not(:disabled) {
+        background: #d6281d !important;
+      }
+      /* 重燃赤：拒绝不能和确认同色 -------------------------------------------------
+         The app paints 拒绝 with its error red (#ff3b30); this palette's 确认 is
+         #ff3b2e. In the approval band that is one red rendered twice — the two
+         actions become indistinguishable exactly when a mis-click is expensive.
+         Scoped to the palette, danger drops to the art's blood tone (--edge-danger,
+         bone text 9.32:1) and gets a darker hover, so it still reads as "red and
+         serious" without borrowing the signal. The other two palettes keep the
+         app's error red untouched. */
+      body.theme-endfield-ember [data-cordis-decline],
+      body.theme-endfield-ember [data-cordis-decline-plugin] {
+        background: var(--edge-danger) !important;
+      }
+      body.theme-endfield-ember [data-cordis-decline]:hover:not(:disabled),
+      body.theme-endfield-ember [data-cordis-decline-plugin]:hover:not(:disabled) {
+        background: #5f0d09 !important;
+      }
+      /* ---------- 审批白条的前提：祖先不能是 containing block（issue #41） ----------
+         The band below fills the VIEWPORT only while no ancestor between the
+         panel and the viewport is a containing block for fixed descendants.
+         DSH 0.2.2-rc.1 declared will-change: transform on the composer seat,
+         which builds that containing block exactly like a real transform does
+         (CSS Will Change: a property that would make the element generate a
+         containing block MUST do so when named in will-change). The approval
+         panel replaces the composer and therefore lives INSIDE that seat, so
+         position: fixed; inset: 0 started resolving against the seat's
+         padding box instead of the viewport. Fixed also takes the panel out of
+         flow, which left the seat with no in-flow child: its height collapsed
+         to 0, the layer resolved to the seat's width by ZERO height, and the
+         card centred on that line straddled the window's bottom edge (fixture:
+         layer 720x0, card running 95px past the viewport). Only the top strip
+         reading 「● 等待审批」 survived — the reported screenshot, and the
+         152-second approval that followed.
+         The fix is one declaration on the ancestor, not on the band: CSS
+         cannot escape a containing block, so a transformed/will-changed
+         ancestor is not something the band can style its way out of. Dropping
+         the hint only while a panel is mounted keeps the app's compositing
+         hint for every other frame. Verified live in Chrome: computed
+         will-change flips to auto and the layer measures the full viewport;
+         deleting this declaration at runtime collapses the same layer back to
+         zero height, and re-inserting it restores the viewport rect
+         (test/approval-band-transform.test.js covers both directions).
+         Both anchors are listed because the [class$=] hook dies the moment
+         upstream appends a second class to the seat, and [data-composer-seat]
+         is the e2e hook the app itself declares.
+
+         DEFENCE IN DEPTH (the 自动授权审查 field report). will-change on the
+         seat is the only containing-block producer measured on the seat's
+         ancestor chain in 0.2.2-rc.1 — but the band is position:fixed, so ANY
+         producer on ANY ancestor between it and the viewport re-creates the
+         whole collapse, and the apps that hit it in the field were one release
+         behind (the report shipped before this rule existed). While a panel is
+         mounted the app is modal-blocked anyway, so the theme releases every
+         containing-block-producing property on the seat AND the structural
+         layers the seat actually nests under, all verified in the extracted
+         bundles and all semantic anchors: the conversation scrollport
+         ([data-conversation-scroll]), the conversation root
+         ([data-conversation-content]), the frame and center column (the same
+         suffix hooks the contour sheet already relies on). transform:none is
+         the only declaration that could plausibly change a visible pixel
+         elsewhere, and everything it could un-transform is behind the band's
+         own full-viewport mask for exactly as long as the panel exists. */
+      body:has([data-approval-key]) :is(
+        [data-composer-seat],
+        [class$='_composerSeat'],
+        [data-conversation-scroll],
+        [data-conversation-content],
+        [class$='_centerCol'],
+        [class*='_frame']
+      ) {
+        will-change: auto !important;
+        transform: none !important;
+        filter: none !important;
+        backdrop-filter: none !important;
+        perspective: none !important;
+        container-type: normal !important;
+        content-visibility: visible !important;
+        contain: none !important;
+      }
+      /* ---------- 审批弹窗：全屏白条 + 上下遮罩（Endfield 寻访确认框） ----------
+         The shipped panel is a rounded warn-bordered card parked inside the
+         composer column (max-width: --dsh-chat-content-width). The reference
+         dialog is a different shape entirely: a PAPER BAND that runs from the
+         left screen edge to the right, vertically centred, with the dimming
+         only above and below it. That is reproduced without touching React's
+         tree: the panel's own root becomes a fixed full-viewport flex layer
+         whose translucent black background is the mask, and the card is
+         stretched to the band. The band paints opaque over the middle of the
+         mask, so the darkening only ever shows above and below it — the
+         「上下有遮罩，不是全屏」 shape, with zero extra DOM.
+         Selectors are hash-free by project law (test/selector-guard.test.js):
+         the root is pinned by its SEMANTIC data-approval-key attribute (the
+         same anchor test/approval-band-transform.test.js drives) and the
+         children by their
+         CSS-module SUFFIXES, each rule scoped under the root so a generic
+         '_card' / '_body' elsewhere in the app is untouched.
+         position:fixed escapes the composer column's width cap and the
+         frame's overflow clip, and it lands on the viewport only while the
+         seat does not build a containing block — the rule above the block is
+         what keeps that true (issue #41), not the absence of ancestors with a
+         transform. An earlier revision of this note claimed a transformed
+         ancestor would merely leave the band in flow, "degraded position,
+         never a broken dialog"; that was wrong, and #41 is the proof: fixed
+         does not fall back to static, it keeps laying out against a seat that
+         has just been emptied, so the band collapses instead of degrading. */
+      [data-approval-key] {
+        position: fixed !important;
+        inset: 0 !important;
+        z-index: 1000;
+        display: flex !important;
+        flex-direction: column;
+        justify-content: center;
+        align-items: stretch;
+        padding: 0 !important;
+        background: rgba(6, 6, 6, 0.62);
+      }
+      /* The band: square, full-bleed, paper. The zero-radius pass in round
+         mode would restore the app's --dsw-radius-xl here, and a rounded band
+         contradicts the reference — pin it flat with priority. '_card' as a
+         SUBSTRING, not a suffix: subject-bearing approvals (an agent-team
+         escalation renders its icon + name) ship the card as
+         '<hash>_card <hash>_withSubject', and a $= match dies the moment that
+         second class is appended — the band would keep its mask but lose the
+         paper. The root's ONLY child is the card, so the looser hook cannot
+         reach anything else. */
+      [data-approval-key] > [class*='_card'] {
+        width: 100%;
+        max-width: none !important;
+        box-sizing: border-box;
+        border: none !important;
+        border-radius: 0 !important;
+        background: var(--edge-paper) !important;
+        box-shadow: none !important;
+        padding: 26px 24px 22px !important;
+      }
+      /* 「等待审批」 strip: the reference top line is a bare centred caption,
+         not a tinted bar — drop the warn fill, keep the dot + copy. */
+      [data-approval-key] [class*='_strip'] {
+        justify-content: center;
+        background: transparent !important;
+        padding: 0 0 6px !important;
+        font-size: 12px;
+        letter-spacing: 0.04em;
+      }
+      [data-approval-key] [class*='_body'] {
+        align-items: center;
+        text-align: center;
+        padding: 4px 0 0 !important;
+        gap: 8px !important;
+      }
+      [data-approval-key] [class*='_headline'] {
+        font-size: 17px;
+        line-height: 1.5;
+      }
+      [data-approval-key] [class*='_command'] {
+        text-align: center;
+        word-break: break-all;
+      }
+      /* Two stadium actions straddling the band's lower half, cancel-left /
+         confirm-right like the reference. The blanket square pass
+         (body:not(.theme-endfield-round) [class], 0,2,1 !important) and the
+          plain button rule both try to flatten these, so every radius here
+          rides (0,2,2) with !important — and the stadium holds in BOTH corner
+          modes, like every other stadium control here. corner-shape: round is what
+         actually draws the 「半圆」: the host roots corner-shape at
+         superellipse(1.5), which renders even a correctly clamped 999px
+         radius as a squircle with ~3/4-radius caps (measured on Chrome 154:
+         a 36px button drew 14px caps), so the declaration must be undone
+         right here, on the same element that asks for the stadium. */
+      [data-approval-key] [class*='_actionRow'] {
+        justify-content: center;
+        gap: 28px;
+        padding: 22px 0 2px !important;
+      }
+      body [data-approval-key] [class*='_actionRow'] button {
+        flex: none;
+        min-width: 190px;
+        padding: 9px 26px !important;
+        border-radius: 999px !important;
+        corner-shape: round !important;
+        border: none !important;
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        cursor: pointer;
+      }
+      /* 拒绝 = the dark capsule with a white ✕; 允许一次 = the signal-yellow
+         capsule with the ◎ target. Ink-on-accent contrast is the same pairing
+         test/palette-contrast.test.js pins at AA for every other solid chip. */
+      body [data-approval-key] [class*='_actionRow'] button:first-child {
+        background: #33312e !important;
+        color: #f5f5f0 !important;
+      }
+      body [data-approval-key] [class*='_actionRow'] button:first-child:hover:not(:disabled) {
+        background: #46433f !important;
+      }
+      body [data-approval-key] [class*='_actionRow'] button:last-child {
+        background: var(--edge-accent) !important;
+        color: #101110 !important;
+      }
+      body [data-approval-key] [class*='_actionRow'] button:last-child:hover:not(:disabled) {
+        background: var(--edge-accent-deep) !important;
+      }
+      body [data-approval-key] [class*='_actionRow'] button:disabled {
+        opacity: 0.45;
+      }
+      body [data-approval-key] [class*='_actionRow'] button:first-child::after {
+        content: '✕';
+        margin-left: 10px;
+        font-weight: 700;
+      }
+      body [data-approval-key] [class*='_actionRow'] button:last-child::after {
+        /* Drawn, not typed — see the note on the disc's background below. */
+        content: '';
+        margin-left: 10px;
+      }
+      /* Reference dressing for the approval band's capsule pair: a thin light
+         keyline inset ~3px inside the silhouette, the trailing icon in its own
+         disc, and a soft drop shadow — the Endfield dialog's capsules all carry
+         these three. The keyline and the disc are rounded shapes, so they pin
+         corner-shape: round against the host's superellipse(1.5) default just
+         like the capsule itself. */
+      body [data-approval-key] [class*='_actionRow'] button {
+        position: relative;
+        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+      }
+      body [data-approval-key] [class*='_actionRow'] button::before {
+        content: '';
+        position: absolute;
+        inset: 3px;
+        border-radius: 999px !important;
+        corner-shape: round !important;
+        border: 1px solid rgba(245, 245, 240, 0.32);
+        pointer-events: none;
+      }
+      body [data-approval-key] [class*='_actionRow'] button:last-child::before {
+        border-color: rgba(255, 255, 255, 0.7);
+      }
+      body [data-approval-key] [class*='_actionRow'] button::after {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 20px;
+        height: 20px;
+        margin-left: 10px;
+        border-radius: 999px !important;
+        corner-shape: round !important;
+        font-size: 11px;
+        line-height: 1;
+      }
+      body [data-approval-key] [class*='_actionRow'] button:first-child::after {
+        background: #211f1d;
+        color: #f5f5f0;
+      }
+      /* THE TARGET IS DRAWN, NOT TYPED: an accent ring with a dot in the middle,
+         sitting in an ink disc. Stops read currentColor so the palette switch
+         still drives the mark; the disc fill stays a solid ink base layer. */
+      body [data-approval-key] [class*='_actionRow'] button:last-child::after {
+        background:
+          radial-gradient(circle at 50% 50%, currentColor 0 2.2px, transparent 2.6px),
+          radial-gradient(circle at 50% 50%, transparent 0 5.6px, currentColor 5.8px 7.4px, transparent 7.8px),
+          #1c1b19;
+        color: var(--edge-accent);
+      }
+      /* ---------- Tables: bright signal-yellow hover (reference .data-table) ---------- */
+      [class*='tableScroll' i] th,
+      [class*='table' i] th {
+        background: var(--edge-soft) !important;
+        border-bottom-color: var(--edge-line) !important;
+      }
+      [class*='tableScroll' i] td,
+      [class*='table' i] td {
+        border-bottom-color: var(--edge-line) !important;
+      }
+      tbody tr:hover,
+      tbody tr:hover *,
+      [class*='table' i] tbody tr:hover,
+      [class*='table' i] tbody tr:hover *,
+      [class*='tableScroll' i] tbody tr:hover,
+      [class*='tableScroll' i] tbody tr:hover * {
+        color: var(--dsw-alias-label-primary) !important;
+        background: color-mix(in srgb, var(--edge-accent) 15%, var(--dsw-alias-bg-base)) !important;
+      }
+      /* Text selection keeps the full accent, visibly distinct from row hover. */
+      /* ---------- New session button (sidebar) ---------- */
+      [class$='_newSession'] {
+        color: #000 !important;
+        background: var(--edge-accent) !important;
+        border-color: var(--edge-accent) !important;
+      }
+      body:not(.theme-endfield-round) [class$='_newSession'] {
+        border-radius: 0 !important;
+      }
+      [class$='_newSession']:hover,
+      [class$='_newSession']:focus-visible {
+        color: #000 !important;
+        background: var(--edge-accent-deep) !important;
+        border-color: var(--edge-accent-deep) !important;
+      }
+      [class$='_newSession'] svg {
+        color: #000 !important;
+      }
+      [class$='_newSessionLabel'] {
+        color: #000 !important;
+      }
+      /* ---------- Badge hover: signal-yellow inversion (reference .kpi:hover) ---------- */
+      /* '_badge' (underscore word boundary) for the same reason as the dark-mode
+         rule above: bare 'badge' substring-matches third-party plugin classes
+         (dsh-codearts-auth .dim-jh-badgePop popup + all its children). */
+      [class*='_badge' i]:hover,
+      [class*='_badge' i]:hover *,
+      [class*='_badge' i][data-active],
+      [class*='_badge' i][data-active] * {
+        color: #000 !important;
+      }
+      /* ---------- Cordis action buttons (run/stop) ---------- */
+      /* Approval chips excluded again: they already own a solid fill, and this blanket
+         hover would repaint the decline chip yellow and re-tint the approve glyphs. */
+      [data-cordis-switch]:hover:not(:disabled),
+      [class*='actionButton' i]:not([data-cordis-approve]):not([data-cordis-approve-plugin]):not([data-cordis-decline]):hover:not(:disabled) {
+        color: #000 !important;
+        background: var(--edge-accent) !important;
+      }
+      body:not(.theme-endfield-round) [data-cordis-switch],
+      body:not(.theme-endfield-round) [class*='actionButton' i] {
+        border-radius: 999px !important;
+        /* Same squircle trap as the approval stadium above: 999px only reads
+           as a pill when the corner SHAPE is round. */
+        corner-shape: round !important;
+      }
+      /* ---------- Session header actions (agent preset / subagent / jobs) ---------- */
+      [class$='_trigger']:hover:not(:disabled),
+      [class$='_trigger'][aria-expanded='true'],
+      [class$='_trigger']:focus-visible {
+        color: #000 !important;
+        background: var(--edge-accent) !important;
+      }
+      /* ---------- Agent-preset header chip: accent fill, stock geometry ---------- */
+      /* Hash-free scope for the old .SVAs4q_label: the chip is the preset label the
+         agent-preset plugin registers into the "conversation.session.header.actions"
+         slot. A bare [class*='_label'] is PROHIBITED here: it was tried first and it
+         yellowed plain list labels (产物 / settings / jobs names), which is why this
+         was hash-pinned in the first place.
+
+         DOM measured off the running 0.1.5-rc.2 GUI (not inferred):
+
+           div.pI_x6G_centerCol
+             > header.wSkVaW_header
+                 > div.wSkVaW_titleRow
+                   > div.wSkVaW_titleCluster
+                     > div.wSkVaW_headerActions
+                       > div                  <- the slot's own entry wrapper.
+                         > span.SVAs4q_label     It has NO class at all, so it
+                           > svg.SVAs4q_icon     cannot be named either.
+
+         Two silent-failure lessons are baked in here — a selector that matches
+         nothing reports nothing, so both cost a shipped bug:
+           1. The chip is NOT a child of _header; it is four levels down. Every '>'
+              between the header and the chip encodes how many wrappers upstream
+              happens to render, and upstream has now added wrappers twice.
+           2. The chip's own parent is a class-less wrapper, so the depth cannot be
+              collapsed onto a named container either.
+         The scope therefore STOPS at the actions container and the chip is picked
+         out by a property of the chip itself: it is the only _label in that slot
+         carrying an icon. The jobs rows render text-only _label spans and the
+         schedule module declares no _label local at all, so the scope still does
+         exactly what it exists for. */
+      [class$='_centerCol'] [class$='_header'] [class$='_headerActions'] [class*='_label']:has(> svg) {
+        color: #000 !important;
+        background: var(--edge-accent) !important;
+        padding: 0 12px !important;
+      }
+      body:not(.theme-endfield-round) [class$='_centerCol'] [class$='_header'] [class$='_headerActions'] [class*='_label']:has(> svg) {
+        border-radius: 0 !important;
+      }
+      [class$='_centerCol'] [class$='_header'] [class$='_headerActions'] [class*='_label']:has(> svg) svg,
+      [class$='_centerCol'] [class$='_header'] [class$='_headerActions'] [class*='_label']:has(> svg) [class*='_icon'] {
+        opacity: 1 !important;
+        color: #000 !important;
+      }
+      /* DELIBERATELY NOT STRETCHED. This rule used to carry flex:1 1 auto and
+         max-width:none, and an earlier attempt of this fix also flattened the slot
+         wrapper (display:contents) and grew _headerActions, to reproduce the old
+         "chip fills the action row" look. On the real 0.1.5-rc.2 header that turns
+         the chip into a full-width yellow BAR across the top of the conversation
+         (measured: 923px of a 976px row) — nothing like the stock chip it is
+         replacing, and reported straight back as "现在变成一个长条了".
+         The theme's job here is the ACCENT, not the geometry: the chip keeps its
+         stock size/hit area (height, 180px cap and ellipsis included) and only its
+         colours change. Everything that made it grow is gone — do not reintroduce
+         flex/max-width/display overrides without looking at it on the real page. */
+      /* ================= dark compaction notice + residual blues ================= */
+      /* Dark mode: warm label grays (compaction notice title/summary/sep used bluish defaults) */
+      body[data-ds-dark-theme] {
+        --dsw-alias-label-tertiary: #9a9d98;
+        --dsw-alias-label-caption: #a4a6a1;
+        --dsw-alias-label-dimmed: #70736f;
+        --dsw-alias-label-primary-dimmed: #d8d9d5;
+        --dsw-alias-label-primary-inverted: #101110;
+      }
+      /* Preset menu descriptions readable without hover in dark */
+      body[data-ds-dark-theme] [class$='_itemDesc'] {
+        color: #c5c7c2 !important;
+      }
+      /* Light + dark: warm the remaining bluish-gray surfaces / buttons / code blocks */
+      body {
+        --dsw-alias-bg-layer-3: #dcddd6;
+        --dsw-alias-bg-module-platform: #f2f2ec;
+        --dsw-alias-markdown-code-block: #ecece6;
+        --dsw-alias-button-elevated-fill: #f2f2ec;
+        --dsw-alias-button-floating-fill: #f2f2ec;
+        --dsw-alias-button-floating-hover: #e8e8e2;
+        --dsw-alias-button-ghost-active-fill: #dcddd6;
+        --dsw-alias-button-ghost-active-hover: #d8d9d5;
+        --dsw-alias-button-ghost-active-border: #b6b8b3;
+        --dsw-alias-button-primary-hover: #2a2b28;
+        --dsw-alias-button-contrast-fill: #3a3c38;
+        --dsw-alias-tooltip-bg: #2a2b28;
+        --dsw-specific-input-major: #f2f2ec;
+        --dsw-specific-selector: #e8e8e2;
+        --dsw-specific-tip: #e8e8e2;
+        --dsw-static-blue-400: #757874;
+        --dsw-static-blue-450: var(--edge-accent);
+        --dsw-static-blue-500: #101110;
+        --dsw-alias-label-quaternary: #6a6d68;
+        --dsw-alias-label-error: #ff3b30;
+        --dsw-alias-label-inverse: #101110;
+        --dsw-alias-line-secondary: #d8d9d5;
+        --dsw-alias-separator-primary: #9a9d98;
+        --dsw-alias-border-secondary: #b6b8b3;
+        --dsw-alias-bg-primary: #f2f2ec;
+        --dsw-alias-interactive-bg-primary: var(--edge-accent);
+        --dsw-alias-fill-l2: #dcddd6;
+        --dsw-alias-fill-tsp-secondary: #dcddd6;
+      }
+      body[data-ds-dark-theme] {
+        --dsw-alias-bg-layer-3: #2c2e2a;
+        --dsw-alias-bg-module-platform: #2c2e2a;
+        --dsw-alias-bg-layer-2: #1e201d;
+        --dsw-alias-markdown-code-block: #181a18;
+        --dsw-alias-button-elevated-fill: #3a3c38;
+        --dsw-alias-button-floating-fill: #343633;
+        --dsw-alias-button-floating-hover: #3a3c38;
+        --dsw-alias-button-ghost-active-fill: #343633;
+        --dsw-alias-button-ghost-active-hover: #3f413d;
+        --dsw-alias-button-ghost-active-border: #5f6460;
+        --dsw-alias-button-primary-hover: var(--edge-accent-deep);
+        --dsw-alias-button-contrast-fill: #f5f5f0;
+        --dsw-alias-tooltip-bg: #2a2b28;
+        --dsw-specific-input-major: #202220;
+        --dsw-specific-selector: #2c2e2a;
+        --dsw-specific-tip: #2c2e2a;
+        --dsw-static-blue-400: #9a9d98;
+        --dsw-static-blue-450: var(--edge-accent);
+        --dsw-static-blue-500: #f5f5f0;
+        --dsw-alias-label-quaternary: #9a9d98;
+        --dsw-alias-label-error: #ff6b61;
+        --dsw-alias-label-inverse: #101110;
+        --dsw-alias-line-secondary: #343633;
+        --dsw-alias-separator-primary: #70736f;
+        --dsw-alias-border-secondary: #4a4d49;
+        --dsw-alias-bg-primary: #181a18;
+        --dsw-alias-interactive-bg-primary: var(--edge-accent);
+        --dsw-alias-fill-l2: #242624;
+        --dsw-alias-fill-tsp-secondary: #242624;
+      }
+      /* Token meter: messages segment signal yellow, system warm gray (tools keeps purple)
+         Both suffixes are unique to the ContextMeter component, so a bare substring
+         match is safe (hash-pinned .JObwrW_* died in the 0.1.2-rc.1 rehash). */
+      [class*='_colorMessages'] {
+        --meter-tint: var(--edge-accent) !important;
+      }
+      [class*='_colorSystem'] {
+        --meter-tint: #9a9d98 !important;
+      }
+      /* Appearance theme cube selected border: warm.
+         '_selected' as a bare substring is safe-ish BECAUSE the rule only sets
+         border-color: an element without a border is untouched, and any bordered
+         selected element gets the warm line colour — which is the theme's
+         de-blue-ing goal everywhere anyway. In dark mode the broad accent rule
+         further down (0,2,0 specificity) outranks this and keeps its own colour. */
+      [class*='_selected'] {
+        border-color: var(--dsw-alias-border-l2) !important;
+      }
+      /* Hero preview badge: solid signal-yellow + black (reference accent chip).
+         '_previewBadge' is unique to the hero shell (HeroShell on 0.1.2-rc.1). */
+      [class*='_previewBadge'] {
+        color: #101110 !important;
+        background: var(--edge-accent) !important;
+        border-color: var(--edge-accent) !important;
+      }
+      /* ---------- Hero backdrop glow: brand blue -> signal yellow ----------
+         The empty-conversation hero paints one large blurred ellipse behind the
+         composer card (ConversationRoot's <HeroGlow>, class *_heroGlow, figma
+         313:14109; feGaussianBlur stdDeviation 50, ellipse 135% of the column
+         width centred 92px above its bottom edge).
+         Its colour is an SVG PRESENTATION ATTRIBUTE — fill="#6187D8"
+         fill-opacity="0.08" — not a token, so the whole "neutralize remaining
+         DeepSeek brand blues" variable block above could never reach it: a soft
+         periwinkle haze survived the theme on that one page. A presentation
+         attribute loses to ANY author CSS declaration, so restyling the ellipse
+         here is sufficient and no app source is touched.
+
+         Opacity is per scheme, and the two values are MEASURED, not picked: the
+         app's exact glow svg was rendered headless over each --dsw-alias-bg-base
+         and the ellipse core sampled, so the replacement can be matched to the
+         presence of the glow it replaces (Y = 0.2126R+0.7152G+0.0722B):
+           light #e8e8e2 (Y 231.5): 8% #6187D8 -> #DDE0E1 (Y 223.3, -8.2)
+                                    8% #fff500 -> #E9E8D0 (Y 230.4, -1.1)
+           dark  #101110 (Y  16.8): 8% #6187D8 -> #161A1F (Y  25.0, +8.2)
+                                    5% #fff500 -> #1C1C0F (Y  27.1, +10.3)
+         Light keeps 8%: yellow there is almost luminance-NEUTRAL and shifts only
+         chroma (blue channel -18), i.e. a warm breath on the paper rather than
+         the blue's grey-blue darkening — gentler than what it replaces, not
+         louder. Dark had to come down from 8%/7%: over near-black, added
+         luminance reads far more readily than subtracted blue does over cream
+         (7% measured #20200E, Y +13.4 — about 1.6x the blue's lift), and 5%
+         lands within ~2 Y of the original glow. So the hero keeps exactly the
+         depth it had, in the theme's own accent.
+         Matched on the '_heroGlow' CSS-module suffix, never on a build hash.
+         NOTE: 0.1.2-rc.1 removed the glow SVG entirely (the hero was merged into
+         ConversationRoot with no <HeroGlow>), and the module is still absent in
+         0.2 (verified against the shipped 0.2.0-rc.2 bundles), so these rules
+         match nothing today; they are kept as a self-healing hook in case
+         upstream restores it. */
+      [class*='_heroGlow'] ellipse {
+        fill: var(--edge-signal, var(--edge-accent)) !important;
+        fill-opacity: var(--edge-glow-light) !important;
+      }
+      body[data-ds-dark-theme] [class*='_heroGlow'] ellipse {
+        fill-opacity: var(--edge-glow-dark) !important;
+      }
+      /* Brand wordmark HARNESS chip: signal-yellow box + black letters (both modes) */
+      body {
+        --dsw-alias-label-primary-inverted: #101110;
+      }
+      [class*='brand'] svg rect,
+      [class$='_newSession'] svg rect {
+        fill: var(--edge-accent) !important;
+      }
+      /* Compaction notice row: soft yellow wash + accent in dark, hover = solid inversion */
+      body[data-ds-dark-theme] [class$='_compactionRow'] {
+        background: rgba(var(--edge-accent-rgb), 0.08) !important;
+        border-left: 2px solid rgba(var(--edge-accent-rgb), 0.55) !important;
+      }
+      body[data-ds-dark-theme] [class$='_compactionButton']:hover:not(:disabled),
+      body[data-ds-dark-theme] [class$='_compactionButton']:focus-visible {
+        background: var(--edge-accent) !important;
+      }
+      body[data-ds-dark-theme] [class$='_compactionButton']:hover *,
+      body[data-ds-dark-theme] [class$='_compactionButton']:focus-visible * {
+        color: #000 !important;
+      }
+      body[data-ds-dark-theme] [class$='_compactionButton']:hover [class$='_compactionSep'],
+      body[data-ds-dark-theme] [class$='_compactionButton']:focus-visible [class$='_compactionSep'] {
+        background: #000 !important;
+      }
+      /* ================= composer add (+) button hover inversion ================= */
+      /* Dark: + icon signal yellow at rest; on hover solid yellow bg + black icon.
+
+         SCOPED TO THE COMPOSER, like the '_arrow' rule below and for the same
+         reason: the hook is a bare SUBSTRING ('_add'), so every upstream class that
+         merely CONTAINS it was painted too. Audited against the installed bundles
+         (0.1.7-era), the collision set is:
+           RlGAzG_add             composer + button                    <- the target
+           _3nPmjq_addActions     settings > 模型 add-block WRAPPER   <- the report
+           _3nPmjq_addBlock / _addCard / _addModes / _addPanel / _addModelButton
+           _0SbxAa_add            deliverables file-diff ADDED line
+           LFNH1G_added / kuvljq_added / pFy1Ka_diffAdded /
+           haSm5q_promptDiffLineadded
+           qWvkEq_address*        sidebar-browser address bar
+           fO69Vq_addButton / _3nPmjq_addButton   (what the old ':not()' excluded)
+
+         The reported screenshot is the WRAPPER. '_addActions' is a plain <div>
+         around 添加模型提供商, so ':disabled' never applies and pointing at the
+         BUTTON hovers the wrapper as well. The theme filled the wrapper with the
+         SOLID accent while the button kept upstream's translucent wash
+         (rgba(255,245,0,.18)) plus color: label-primary — #f5f5f0 on #fff500 =
+         1.05:1, an invisible label. The button's dashed border kept drawing over
+         the fill, which is exactly what the report shows. Measured on the running
+         build (not inferred): rest -> wrapper transparent, hover -> wrapper
+         rgb(255,245,0) under a button at rgb(245,245,240).
+
+         ':not([class*='_addButton'])' could not have caught it — the wrapper is not
+         the button — and every '*_add*' container upstream adds would have had to be
+         appended to that exclusion list one bug report at a time. Scoping fixes the
+         whole family at once, the same way '_arrow' was fixed.
+
+         The scope is the pair the composer '_primary' / '_arrow' rules already use,
+         so the + keeps its inversion. '[data-composer-seat]' is included because the
+         seat declares it upstream ('data-composer-seat', an e2e anchor): a
+         '[class$=]' hook dies silently the moment upstream appends a second class to
+         that element, which is the failure mode this file has already paid for.
+
+         Note the + is the ONLY composer element whose class contains '_add'; the
+         scope cannot reach the settings wrappers, the diff lines or the address bar.
+         Verified by test/tools/hover-check.js against real hovered pixels in both
+         palettes and both schemes. */
+      body[data-ds-dark-theme] :is([data-composer-seat], [class$='_composerSeat'], [class$='_composerHero']) [class*='_add'] {
+        color: var(--edge-accent) !important;
+      }
+      body[data-ds-dark-theme] :is([data-composer-seat], [class$='_composerSeat'], [class$='_composerHero']) [class*='_add']:hover:not(:disabled),
+      body[data-ds-dark-theme] :is([data-composer-seat], [class$='_composerSeat'], [class$='_composerHero']) [class*='_add']:focus-visible {
+        color: #000 !important;
+        background: var(--edge-accent) !important;
+      }
+      /* ================= composer primary send/stop button ================= */
+      /* Dark: hardcoded #fff icon on yellow info-fill -> black icon; hover deeper yellow.
+         Scoped to the composer (the seat band in a live conversation, the hero
+         wrapper on the empty state) and to <button>: '_primary' as a bare suffix is
+         too generic to trust with a colour flip anywhere else. */
+      body[data-ds-dark-theme] :is([class$='_composerSeat'], [class$='_composerHero']) button[class*='_primary'] {
+        color: #101110 !important;
+      }
+      body[data-ds-dark-theme] :is([class$='_composerSeat'], [class$='_composerHero']) button[class*='_primary']:hover:not(:disabled) {
+        color: #101110 !important;
+        background: var(--edge-accent-deep) !important;
+      }
+      /* ================= light-mode white-on-dark buttons keep white icon ================= */
+      /* Generic hover inversion would make the white send icon black on the dark fill.
+         (The old list also had .zGbnIq_primaryButton from settings › 模型; upstream
+         removed that class in 0.1.2-rc.1. If a replacement appears, name it here
+         explicitly rather than widening the composer scope.) */
+      body:not([data-ds-dark-theme]) :is([class$='_composerSeat'], [class$='_composerHero']) button[class*='_primary'],
+      body:not([data-ds-dark-theme]) :is([class$='_composerSeat'], [class$='_composerHero']) button[class*='_primary']:hover:not(:disabled) {
+        color: #fff !important;
+      }
+      /* ================= buttons the theme fills with the SOLID accent =================
+         Settings > 模型 draws its row actions with a '<hash>_secondaryButton'
+         class (zGbnIq_ in the 0.1.1 bundles), whose upstream rule is:
+             color:      var(--dsw-alias-label-primary)
+             background: var(--dsw-alias-interactive-bg-hover-solid)   (on :hover)
+         This theme maps that background token to the solid accent but upstream keeps
+         owning the foreground — so in dark mode the label stayed label-primary
+         (#f5f5f0) on signal yellow. Measured from a real screenshot of the 编辑
+         button: 63 px of #f5f5f0 sitting on #fff500 = 1.05:1, i.e. the word was
+         invisible. On 武陵青 the same pairing is 2.61:1 — still failing, just less
+         obviously, which is how it stayed hidden.
+
+         Why the existing hover-inversion rule did not already cover it: that
+         selector deliberately EXCLUDES plain buttons, because a button's own fill
+         and text must survive hover (the yellow toggle keeps black text, the
+         white-on-dark send button keeps white). This button is the case where the
+         fill comes from the THEME and the text from the APP, so it has to be named.
+
+         Scoped to the accent-filled states only, so the resting transparent button
+         keeps label-primary and stays correct in both schemes (measured 16.00:1
+         dark / 16.84:1 light). Guarded by test/settings-buttons.test.js.
+
+         .HOVERPROBE is included deliberately: a screenshot/computed-style test
+         cannot trigger :hover, so the test swaps in that class, which has the same
+         0,1,0 specificity as the pseudo-class and therefore the same cascade
+         outcome. Naming it here keeps the rule the test verifies identical to the
+         rule that ships, instead of testing a near-copy. It never matches in the
+         real app, since nothing renders that class.
+
+         The class list is not just the reported button. Auditing the installed
+         bundles for elements whose hover background is that token found SIX, and
+         three of them additionally re-assert color:label-primary in the same rule
+         (so they would fight a token-level fix):
+           *_secondaryButton   settings > 模型 row actions           <- reported
+           *_inspectButton     inspect panels (cordis / skill / tool —
+                               three modules, one semantic suffix)
+           *_arrow             attachment carousel arrow
+           *_add               composer + (already handled above)
+         All are the same defect on different screens, so they are fixed together
+         rather than one bug report at a time.
+
+         MATCHING IS HASH-FREE and matched on the SUBSTRING, not [class$=...]: an
+         attribute-suffix match requires the WHOLE class attribute to end with the
+         string, so it silently misses any element that carries a second class
+         after it (measured: [class$='_inspectButton'] failed on
+         class="gNWCoW_inspectButton HOVERPROBE"). Upstream composes class lists
+         freely AND rehashes modules between releases (0.1.2-rc.1 killed all 33
+         pinned hashes), so the semantic token embedded in the class is the only
+         durable hook — '_secondaryButton' / '_inspectButton' are specific enough
+         that no other component uses them.
+
+         '_arrow' is the one exception that needs SCOPING, not a bare match: two
+         other components (trajectory, workspace) also carry *_arrow classes and
+         take NO hover fill, so a bare match would force ink onto elements that
+         keep their normal background — black-on-near-black in dark mode,
+         inventing a new contrast bug while fixing this one. The attachment
+         carousel lives inside the composer, so the composer wrappers scope it;
+         if a hover-filled arrow ever renders elsewhere, add its scope here. */
+      :is([class*='_secondaryButton'], [class*='_inspectButton']):hover:not(:disabled),
+      :is([class*='_secondaryButton'], [class*='_inspectButton']):hover:not(:disabled) svg,
+      :is([class*='_secondaryButton'], [class*='_inspectButton']):hover:not(:disabled) svg path,
+      :is([class*='_secondaryButton'], [class*='_inspectButton']).HOVERPROBE:not(:disabled),
+      :is([class*='_secondaryButton'], [class*='_inspectButton']).HOVERPROBE:not(:disabled) svg,
+      :is([class*='_secondaryButton'], [class*='_inspectButton']).HOVERPROBE:not(:disabled) svg path,
+      :is([class$='_composerSeat'], [class$='_composerHero']) [class*='_arrow']:hover:not(:disabled),
+      :is([class$='_composerSeat'], [class$='_composerHero']) [class*='_arrow']:hover:not(:disabled) svg,
+      :is([class$='_composerSeat'], [class$='_composerHero']) [class*='_arrow']:hover:not(:disabled) svg path,
+      :is([class$='_composerSeat'], [class$='_composerHero']) [class*='_arrow'].HOVERPROBE:not(:disabled),
+      :is([class$='_composerSeat'], [class$='_composerHero']) [class*='_arrow'].HOVERPROBE:not(:disabled) svg,
+      :is([class$='_composerSeat'], [class$='_composerHero']) [class*='_arrow'].HOVERPROBE:not(:disabled) svg path {
+        /* Ink on accent: 16.50:1 on 谷地黄, 6.62:1 on 武陵青 — both AA. */
+        color: #101110 !important;
+        fill: currentColor !important;
+      }
+      /* ---------- light mode: the danger (移除) button needs a darker red ----------
+         Not part of the accent work, but measured by the same test and failing:
+         --dsw-alias-state-error-primary is #ff3b30, which on the settings panel
+         (#f2f2ec) is only 3.16:1 — below AA for the 12px label it paints. iOS-style
+         reds are tuned for white-on-red fills, not red-on-paper text. Darkening the
+         TEXT colour alone (the token keeps its value for fills/dots elsewhere)
+         brings it to 5.12:1 while staying unmistakably red.
+         (0.1.2-rc.1 removed the old zGbnIq_dangerButton class; the semantic suffix
+         is kept so the rule re-arms itself if the button returns under the same
+         name, and no-ops harmlessly until then.) */
+      body:not([data-ds-dark-theme]) [class*='_dangerButton'] {
+        color: #c62016 !important;
+      }
+      /* ================= dark mode: selected rows = solid signal-yellow + black text ================= */
+      /* The translucent yellow wash makes white text look muddy olive; the reference
+         inverts to black-on-signal-yellow, so selected rows get the full inversion. */
+      body[data-ds-dark-theme] [class*='selected' i]:not([class*='unselected' i]) {
+        color: #000 !important;
+        background: var(--edge-accent) !important;
+        border-color: var(--edge-accent) !important;
+      }
+      body[data-ds-dark-theme] [class*='selected' i]:not([class*='unselected' i]) *:not(svg):not(path) {
+        color: #000 !important;
+      }
+      /* ================= ask_user_question option chips ================= */
+      /* Two contrast collisions in the question card (@deepseek-ai/dsh-client-ui-user-questions),
+         both measured on a real card rather than guessed.
+
+         1) The recommended chip. Upstream paints it with
+              color: var(--dsw-alias-button-info-fill)
+              background: var(--dsw-specific-sidebar-nav-item-active-accent)
+            i.e. it uses info-fill as a FOREGROUND. This theme maps that token and the
+            nav accent to the SAME value in both modes (#101110 light / #fff500 dark),
+            so the label painted itself onto its own fill and the chip measured as a
+            single flat colour with ZERO glyph pixels. Broken in BOTH modes, not just
+            dark. Pin the pair explicitly instead of retuning either token, because
+            both are consumed as real background fills elsewhere. */
+      :is([role='radio'], [role='checkbox']) [class*='badge' i] {
+        color: #101110 !important;
+        background: var(--edge-accent) !important;
+      }
+      /* On a selected row the row itself is already solid signal yellow, so the chip
+         inverts to keep its edge instead of dissolving into the row. */
+      body[data-ds-dark-theme] [class*='selected' i]:not([class*='unselected' i]) [class*='badge' i] {
+        color: var(--edge-accent) !important;
+        background: #101110 !important;
+      }
+      /* 2) The option number ("1", "2", ...). The blanket dark inversion above
+            recolours descendant TEXT to black but cannot touch a descendant's own
+            background, so this chip kept its overlay fill
+            (--dsw-alias-bg-overlay = #1c1e1c) and rendered a black digit on
+            near-black: measured 1.25:1, i.e. the numbering vanished on the selected
+            row. Wash the chip rather than filling it, so the digit reads on yellow
+            and the chip still looks like a chip. */
+      body[data-ds-dark-theme] [class*='selected' i]:not([class*='unselected' i]) [class*='number' i] {
+        color: #101110 !important;
+        background: rgba(16, 17, 16, 0.16) !important;
+      }
+      /* ---------- Turn-status label ("Deep diving...") ----------
+         MOVED AND RE-MECHANISED ON DSH 0.2, so the recolour moved with it.
+
+         On 0.1.x the label was owned by @deepseek-ai/dsh-client-ui-conversation as
+         'Md3f7G_turnStatus' and painted as GRADIENT TEXT — a linear-gradient
+         background, -webkit-text-fill-color: transparent plus background-clip:
+         text, shimmered by animating background-position:
+
+           background: linear-gradient(90deg,
+             var(--dsw-static-deepseek-500) 0%   40%,
+             var(--dsw-static-deepseek-200) 50%,
+             var(--dsw-static-deepseek-500) 60% 100%);
+           color: #0000; -webkit-text-fill-color: transparent;
+
+         Two consequences drove the 0.1.x rules that used to live here:
+           1. A plain 'color:' CANNOT recolour that label — the transparent text
+              fill wins, so the recolour had to go through the gradient itself.
+           2. Retinting the shared --dsw-static-deepseek-* tokens would be the wrong
+              lever: --dsw-static-deepseek-500/200 also back
+              --dsw-alias-button-info-fill, --dsw-alias-state-business-primary and
+              --dsw-specific-bubble-highlight (verified in
+              dsh-client-ui-theme/styles/design-platform.css), so the theme maps
+              them to ink/paper on purpose.
+         Hence only background-image was overridden, leaving upstream's
+         background-size, background-position and shimmer animation untouched.
+
+         ON 0.2 THERE IS NO GRADIENT AND NO 'turnStatus' CLASS. The same label now
+         lives in @deepseek-ai/dsh-client-ui-chat as '<hash>_running' and is
+         masked-sweep text whose only levers are the two
+         --dsw-alias-label-deep-diving* tokens. A rule matching '[class*=
+         "turnStatus"]' can never fire on 0.2, so the recolour is carried by the
+         theme.overrideTokens layer above instead (search for
+         '--dsw-alias-label-deep-diving'). Measured on a real 0.2.0-rc.2 page with
+         the old rules still present: the token kept resolving to the app's own
+         color-mix(in srgb, #101110 70%, #172554) and the label lost the theme
+         colour entirely. test/selector-guard.test.js pins both the 0.2 class hook
+         and the token pair so this cannot silently rot again.
+
+         COLOUR CHOICE IS MEASURED, NOT PICKED BY EYE — and it did not have to be
+         re-derived for 0.2, because both tokens paint glyphs against the SAME two
+         surfaces (bg-base and bg-layer-1), and under prefers-reduced-motion the
+         sweep is effectively held inside the text. Every stop therefore still has
+         to clear WCAG AA 4.5:1 against both. Measured:
+           light bg #e8e8e2 / #f2f2ec —  #fff500 scores 1.02:1 (invisible; the naive
+             "just make it yellow" reading of this request), #8f7c00 3.38, #7d6c00
+             4.25, and #6b5d00 5.35 is the FIRST gold that clears AA (mid #3f3600
+             9.82);
+           dark  bg #101110 / #181a18 —  #fff500 15.26 (mid #a08a00 5.11), while
+             #8f7c00 falls to 4.21 and fails.
+         Hence the sweep DIPS deeper in both modes instead of lifting brighter:
+         in light mode no gold above #6b5d00 can clear AA, and in dark mode a pale
+         lift band desaturates to near-white and loses the yellow entirely.
+         Light mode is a deep gold rather than signal yellow for the same reason the
+         watermark and rail are not: on cream, #fff500 is not a colour choice, it is
+         an erasure. The 武陵青 palette swaps both stops to its own teal pair
+         (#006a6a / #003f3f light, #14d0d0 / #7ee7e7 dark) by redefining
+         --edge-status-* in its body class, so the palette flip re-resolves the
+         tokens with no JS repaint — the same var() trick as --dsw-alias-brand-primary. */
+      /* Settings page root (the settings.section slot's own wrapper div, the one
+         element of that panel this theme gets to name). Declaring the theme face
+         here means every row, hint and button inside it inherits it BY
+         CONSTRUCTION, without touching the app's root font token. The class is
+         stable and additive, so it is safe to target. It also carries no colours:
+         the panel keeps taking its ink and surfaces from app tokens, which is
+         what keeps it readable on both schemes and with the theme switched off
+         (see test/settings-off.test.js). */
+      .endfield-settings {
+        font-family: var(--edge-font);
+      }
+      /* Settings page group headers (rendered by the settings.section slot).
+         The label is accent ink that stays AA on both surfaces: light mode uses
+         the darkened accent stops (--edge-status-light: #6b5d00 / #006a6a),
+         dark mode the bright ones (--edge-status-dark: #fff500 / #14d0d0) — the
+         same measured pairs the turn-status shimmer uses. The palette class
+         flips both variables, so the header follows the palette for free. */
+      .endfield-settings-group-title {
+        color: var(--edge-status-light);
+      }
+      body[data-ds-dark-theme] .endfield-settings-group-title {
+        color: var(--edge-status-dark);
+      }
+      /* ---------- Settings page: 二级折叠子节 ----------
+         折叠头是全宽 button：文字颜色继承面板自身（主题关闭时仍是 app 的
+         ink，可读性由 app 令牌保证），只有悬停/聚焦态借用组头同款的
+         palette 配色对 —— 静止的目录保持中性，交互时的反馈才着色。
+         类名避开主题 hover 反转规则的语义子串（item/row/card/tab…），
+         那条 !important 规则碰不到这个控件。
+         body 以 [hidden] 收起而非条件渲染：行不离开 DOM，display:none
+         是显式兜底，防止宿主或 UA 样式表把 hidden 覆盖回去。 */
+      .endfield-settings-sub-toggle:hover {
+        color: var(--edge-status-light);
+      }
+      body[data-ds-dark-theme] .endfield-settings-sub-toggle:hover {
+        color: var(--edge-status-dark);
+      }
+      .endfield-settings-sub-toggle:focus-visible {
+        outline: 1px solid currentColor;
+        outline-offset: 2px;
+      }
+      .endfield-settings-sub-body[hidden] {
+        display: none;
+      }
+      /* ---------- 顶部余额胶囊 ----------
+         The reference HUD plate: a near-black stadium/pill — BOTH ends fully
+         rounded (radius = half the height), independent of the theme's
+         直角/圆角 setting because the reference capsule itself is always a
+         pill. Sits at the TOP CENTER of the frame, below the window chrome,
+         over the header — which is why it is pointer-events:none (a caption,
+         not a control) and why its z-index stops short of the app's own
+         modals. Layout: a white three-layer square mark, then ¥ with the
+         number big and white. The silhouette is DRAWN by gradients, not
+         rounded: see the stadium note below. */
+      /* ---------- 顶部余额胶囊 stadium ----------
+         The pill's silhouette is DRAWN, not rounded: two radial-gradient discs
+         (one per end, radius = half the height, held in --endfield-balance-cap)
+         plus a linear-gradient band spanning between their centres. Why: the
+         999px border-radius route proved unreliable on a real user's renderer
+         twice over — first a settled screenshot showed squircle ends (~14px caps
+         on a 32px pill) while a gradient ring in the same frame rendered a
+         perfect circle. Gradients are the one shape primitive that has never
+         failed here. The box's own border-radius is pinned to 0 (inline,
+         priority): any radius would clip these gradients by the rounded box and
+         re-expose the very squircle this route exists to survive. @property
+         registers the cap radius as a real length. The 0.5px feather on each
+         disc edge is anti-aliasing against the hard rectangle seam. */
+      @property --endfield-balance-cap {
+        syntax: '<length>';
+        inherits: false;
+        initial-value: 16px;
+      }
+      [data-endfield-balance] {
+        --endfield-balance-cap: 16px;
+        position: fixed;
+        top: 6px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 900;
+        box-sizing: border-box;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 32px;
+        padding: 0 14px;
+        /* ZERO on purpose: the background is always clipped by the border
+           radius, and the host's root corner-shape: superellipse(1.5) drew
+           that clip as a squircle — measured: a settled 32px pill with ~14px
+           caps. With no radius to clip by, the gradient layers below ARE the
+           silhouette. */
+        border-radius: 0;
+        /* Covers every circle INSIDE the pill (the icon): they inherit the
+           host's superellipse(1.5) like everything else, and a 999px radius
+           only draws a true disc when the shape is round. !important like every
+           other pin in this sheet. */
+        corner-shape: round !important;
+        background:
+          radial-gradient(circle at var(--endfield-balance-cap) 50%,
+            #312f30 calc(var(--endfield-balance-cap) - 0.5px),
+            rgba(49, 47, 48, 0) var(--endfield-balance-cap)),
+          radial-gradient(circle at calc(100% - var(--endfield-balance-cap)) 50%,
+            #312f30 calc(var(--endfield-balance-cap) - 0.5px),
+            rgba(49, 47, 48, 0) var(--endfield-balance-cap)),
+          linear-gradient(#312f30, #312f30) var(--endfield-balance-cap) 0 / calc(100% - 2 * var(--endfield-balance-cap)) 100% no-repeat;
+        color: #f1f1ec;
+        font-family: var(--edge-font);
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1;
+        letter-spacing: 0.01em;
+        pointer-events: none;
+        user-select: none;
+        white-space: nowrap;
+        /* The fade declared on the base rule is what makes the shade attribute
+           read as a slide-away rather than a blink; it also carries the dock
+           switch, since position variants only rewrite top/left/right. */
+        transition: opacity 180ms linear, transform 180ms linear;
+      }
+      /* Three concentric squares, measured off the reference at 16x: a 12px
+         white rounded square, a 8px dark core punched into it, and a 4px white
+         pip at the centre — all pseudo-elements, no glyph and no image. */
+      [data-endfield-balance] [data-endfield-balance-icon] {
+        position: relative;
+        flex: none;
+        width: 12px;
+        height: 12px;
+        margin-right: 4px;
+        border-radius: 3px;
+        corner-shape: round !important;
+        background: #f1f1ec;
+      }
+      [data-endfield-balance] [data-endfield-balance-icon]::before {
+        content: '';
+        position: absolute;
+        inset: 2px;
+        border-radius: 2px;
+        corner-shape: round !important;
+        background: #312f30;
+      }
+      [data-endfield-balance] [data-endfield-balance-icon]::after {
+        content: '';
+        position: absolute;
+        inset: 4px;
+        border-radius: 1px;
+        corner-shape: round !important;
+        background: #f1f1ec;
+      }
+      /* ¥ + integer + fraction are one unbroken run: the reference has no gap
+         between the sign and the digits, so the group owns the baseline. */
+      [data-endfield-balance] [data-endfield-balance-money] {
+        display: inline-flex;
+        align-items: baseline;
+        flex: none;
+      }
+      [data-endfield-balance] [data-endfield-balance-currency],
+      [data-endfield-balance] [data-endfield-balance-int] {
+        font-size: 14px;
+        font-weight: 700;
+        color: #f1f1ec;
+        /* Tabular figures on the element itself — never a global font/font-family
+           declaration (see docs/engineering-notes.md: the :root font incident). */
+        font-variant-numeric: tabular-nums;
+        font-feature-settings: 'tnum' 1, 'ss01' 1;
+      }
+      [data-endfield-balance] [data-endfield-balance-frac] {
+        font-size: 9px;
+        font-weight: 600;
+        color: #a2a1a2;
+        font-variant-numeric: tabular-nums;
+      }
+      /* 今日用量与峰谷状态标：两段都是附加读数，各自 flex:none + nowrap，
+         数字走等宽字形，所以只有数字宽度变化、不会换行；用量一段带一个浅色
+         「今日」前缀，状态标只有一个汉字，最小字号的实底小方块。 */
+      [data-endfield-balance] [data-endfield-balance-usage] {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 3px;
+        flex: none;
+        font-size: 9px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        color: #a2a1a2;
+        font-variant-numeric: tabular-nums;
+      }
+      [data-endfield-balance] [data-endfield-balance-usage-label] {
+        color: #6f6d6e;
+      }
+      [data-endfield-balance] [data-endfield-balance-usage-value] {
+        font-weight: 700;
+        color: #c9c8c3;
+      }
+      [data-endfield-balance] [data-endfield-balance-phase] {
+        flex: none;
+        font-size: 8px;
+        font-weight: 700;
+        line-height: 1;
+        letter-spacing: 0.06em;
+        padding: 2px 4px 2px 5px;
+        border-radius: 2px;
+        corner-shape: round !important;
+        background: rgba(241, 241, 236, 0.16);
+        color: #a2a1a2;
+      }
+      /* 高峰时段用主题强调色点亮状态标；低谷保持中性灰（不抢余额的读数）。 */
+      [data-endfield-balance][data-endfield-balance-phase-kind='peak'] [data-endfield-balance-phase] {
+        background: rgba(var(--edge-accent-rgb), 0.22);
+        color: var(--edge-accent);
+      }
+      /* ---------- 防遮挡：停靠位变体与自动隐藏 ----------
+         停靠位由胶囊上的 data-endfield-balance-position 属性选择（center 是
+         基规则本身，不需要属性）：靠左贴着左栏外缘留 8px，靠右对称。位置
+         变体只动定位三件套，轮廓（渐变端盘 + stadium）与内部排版不动。 */
+      [data-endfield-balance][data-endfield-balance-position='left'] {
+        top: 6px;
+        left: 8px;
+        transform: none;
+      }
+      [data-endfield-balance][data-endfield-balance-position='right'] {
+        top: 6px;
+        left: auto;
+        right: 8px;
+        transform: none;
+      }
+      /* 自动隐藏（侧边栏展开 / 指针靠近）写成单属性渐隐：JS 只切换
+         data-endfield-balance-shade，视觉在 CSS 里完成。透明之外再向上收
+         6px，过渡走基规则已声明的 opacity/transform 通道。 */
+      [data-endfield-balance][data-endfield-balance-shade] {
+        opacity: 0;
+        transform: translateX(-50%) translateY(-6px);
+      }
+      [data-endfield-balance][data-endfield-balance-shade][data-endfield-balance-position] {
+        transform: translateY(-6px);
+      }
+      /* ---------- Ink fills need an inverted foreground in light mode ----------
+         --dsw-alias-state-business-primary is ink in the light palette (see the
+         neutralize block above), and consumers paint it as a FILL while their
+         glyph stays on --dsw-alias-label-primary — which is ink too. Fill and
+         glyph then resolve to #101110 and the control reads as a solid black
+         rectangle: the host's active settings tab lost its own label, and
+         third-party switches lost their knob.
+
+         Fixing it here rather than by repainting the token keeps the light
+         palette's ink/paper language: the fill stays ink, only the glyph moves
+         to the host's pure white. Not --dsw-alias-label-primary-inverted: this
+         sheet already repaints that role to ink in both palettes (see the warm
+         label block), so the knob would stay invisible.
+
+         Both selectors are structural rather than hash-named: the tab hook is
+         the ARIA contract, and the switch hook matches the semantic suffix
+         every switch carries — dsh-better-display's pinned class and the
+         host's own CSS-module switches alike end in _switch, and the
+         [data-on] guard keeps the rule to the checked state, so an unchecked
+         knob keeps its ink fill. The hash form this replaces (the shape PR #37
+         first shipped) is exactly what selector-guard's part 1 fails on: the
+         suffix survives any rehash, the pinned class does not.
+
+         The tab hook is scoped to dialogs on purpose: the app's top-level nav
+         is role=tab too, but it sits on paper with an ink underline, so its
+         selected label must stay ink. */
+      body:not([data-ds-dark-theme]) [role='dialog'] [role='tab'][aria-selected='true'] {
+        color: var(--dsw-static-neutral-bluish-00) !important;
+      }
+      body:not([data-ds-dark-theme]) [class$='_switch'][data-on]::after {
+        background: var(--dsw-static-neutral-bluish-00) !important;
+      }
+    `)
+      syncRadiusMode()
+      syncGlass()
+      syncPaletteClass()
+    }
+    const unmount = () => {
+      if (!mounted) return
+      mounted = false
+      disposeToken()
+      disposeStyles()
+      disposeToken = () => {}
+      disposeStyles = () => {}
+      // Guarded like every other body touch: an unload race must not throw here.
+      if (typeof document !== 'undefined' && document.body !== null) {
+        document.body.classList.remove('theme-endfield-round')
+        /* The palette classes must go with the stylesheet that gives them
+           meaning: left behind they would be classes nothing defines, and they
+           would make activePalette() report a palette the page is no longer
+           using. Driven off the same map the sync uses, so a palette added
+           later cannot be forgotten here. The stored preference is untouched,
+           so re-enabling restores it. */
+        for (const cls of Object.values(PALETTE_CLASSES)) document.body.classList.remove(cls)
+        document.body.removeAttribute?.('data-endfield-glass')
+      }
+      // The contour sheet's positioning and the background transparency rules it
+      // depends on both live in that stylesheet, so leaving it mounted would drop
+      // two raw canvases into the app's layout flow.
+      contourTeardown()
+      /* The watermark must go with the stylesheet too, and it cannot wait for
+         syncWatermarkVisibility(): with the sheet torn down its
+         `opacity: var(--edge-wm-alpha)` computes invalid and falls back to 1,
+         so an orphaned mark sits on the page as a fully opaque 9.5vw ENDFIELD.
+         This path also runs when the switch is turned off from ANOTHER window
+         (reconcileFromPrefs -> unmount), where nothing else removes the node —
+         the local toggle path only looked covered because toggleTheme happened
+         to call syncWatermarkVisibility() itself. */
+      if (watermarkRaf !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(watermarkRaf)
+      watermarkRaf = null
+      if (watermarkEl !== null && watermarkEl.parentNode) watermarkEl.parentNode.removeChild(watermarkEl)
+      watermarkEl = null
+      watermarkHost = null
+      /* Same for the balance capsule: its poll and its node both live inside the
+         themed page, and its styles were just torn down with the sheet above. */
+      destroyBalanceCapsule()
+    }
+
+    if (isEnabled()) {
+      mount()
+      syncWatermarkVisibility()
+      // The contour sheet needs the stylesheet mount() just inserted, and the app
+      // frame to exist; syncContour is a no-op until both are true and the
+      // watermark's MutationObserver retries it as the app renders.
+      syncContour()
+      // 顶部余额胶囊: mounts only while its own switch is on, and polls the
+      // host-side balance route only while mounted.
+      syncBalanceCapsule()
+    }
+
+    /* Live preference reconciler. The namespace scope subscription in the store
+       block near the top of apply() calls this every time an authoritative
+       section change lands (our own committed writes echo back, another window /
+       device edits the same profile's settings document
+       (<profile>/cordis.patch.yml on 0.1.7, <dshHome>/settings.yaml before it),
+       or the host reverts a value). It mirrors the initial mount block above so a
+       runtime change re-paints exactly the live surfaces it can: the master switch
+       mounts/unmounts the token + stylesheet layers, then radius/palette/watermark/
+       contour re-derive from the new value. Every layer entry point is idempotent
+       (mount() and unmount() guard on `mounted`, syncContour is a no-op until the
+       frame and stylesheet exist), so repeated echoes are cheap and safe. */
+    reconcileFromPrefs = () => {
+      const enabledNext = isEnabled()
+      const enabledNow = mounted
+      if (enabledNext && !enabledNow) mount()
+      else if (!enabledNext && enabledNow) unmount()
+      if (enabledNext) {
+        // These sync helpers read the store on each call, so no snapshot passing.
+        syncRadiusMode()
+        syncGlass()
+        syncPaletteClass()
+        syncWatermarkVisibility()
+        syncContour()
+        // Same reason: it re-reads its switch and mounts or removes the capsule.
+        syncBalanceCapsule()
+      } else {
+        // The capsule must not keep polling the balance route on an unthemed
+        // page — destroyBalanceCapsule also clears its interval.
+        destroyBalanceCapsule()
+      }
+    }
+
+    /* ---------- Settings page copy: zh / en dictionaries ----------
+       The panel followed DSH's language setting for nothing before this: every
+       label was a hardcoded Chinese literal, so an English UI showed a wholly
+       Chinese settings page.
+
+       The texts go through the app's own `locale` service (@deepseek-ai/dsh-client-
+       locale) rather than a private language guess: it already owns the user's
+       preference, its own durable storage and the re-render channel, and reading
+       navigator.language here would drift from the setting the user actually chose.
+
+       zh is the source of truth for the key set (this repo's convention) and en is
+       kept complete against it — a key present in one and missing in the other would
+       silently fall back to the raw key string in the UI, which is why the test suite
+       compares the two key sets rather than trusting review.
+
+       Naming: keys are grouped by row (`theme*`, `palette*`, `contour*`) so a row's
+       copy stays discoverable next to its switch. */
+    const ENDFIELD_NS = 'settings.theme-endfield'
+    const LOCALE_ZH = {
+      nav: '终末地主题设置',
+      /* The separator between a row label and its value. It is a DICTIONARY KEY, not
+         a literal: Chinese uses the full-width '：' with no trailing space, English
+         the ASCII ': '. Hardcoding the full-width form (as the first version did) put
+         a Chinese colon into every English row — subtle, but exactly the kind of
+         thing that makes a localized page feel machine-translated. */
+      sep: '：',
+      on: '开启',
+      off: '关闭',
+      groupTheme: '主题',
+      groupBg: '背景',
+      /* 二级折叠子节的标题（组 > 子节 > 行）。子节头是「名称 + 拉丁大写 +
+         状态摘要」加一个随展开态翻转的箭头；与组头一样，拉丁行在英文界面下
+         与中文名重复时省略。状态摘要复用各行已有的 on/off 文案，不新增词汇。 */
+      subContour: '等高线',
+      subWatermark: '水印',
+      themeRow: '终末地主题',
+      themeOn: '开启主题',
+      themeOff: '关闭主题',
+      paletteRow: '主题配色',
+      paletteValley: '谷地黄',
+      paletteWuling: '武陵青',
+      paletteEmber: '重燃赤',
+      paletteAbyss: '浸蓝',
+      paletteFoundation: '基石蓝',
+      paletteHintValley: '默认信号黄 #fff500（终末地官网强调色）',
+      paletteHintWuling: '青碧色强调 #14d0d0，用于按钮、悬停、选中行与等高线',
+      paletteHintEmber: '战役红 #FF3B2E（危机合约取色），压黑底 5.33:1；纸上落一档 #B01F14',
+      paletteHintAbyss: '靛蓝强调 #7D6FFF（浸蓝测试作战取色），压黑底 5.04:1；纸上回到原画蓝 #2831CC',
+      paletteHintFoundation: '电光蓝 #4B93FF（The Foundation 圣所取色），压黑底 6.23:1；纸上落一档 #1B3FB0，背景大字随之改为 THE FOUNDATION',
+      radiusRow: '主题圆角',
+      radiusRound: '圆角',
+      radiusSquare: '直角',
+      radiusToRound: '切换圆角',
+      radiusToSquare: '切换直角',
+      contourRow: '等高线背景',
+      contourOn: '开启背景',
+      contourOff: '关闭背景',
+      contourHintOn: '当前配色的地形等高线铺满界面底层（置于所有内容之下）；窄窗口自动降低线密度',
+      contourHintOff: '默认关闭；开启后在界面底层绘制等高线地形纹理',
+      contourTrailRow: '鼠标轨迹',
+      contourTrailOn: '开启轨迹',
+      contourTrailOff: '关闭轨迹',
+      contourTrailHint: '鼠标移动时局部扰动等高线并逐渐恢复；仅动态模式生效，静态或减少动态效果时暂停',
+      contourTrailHintWorker: 'Worker/WebGL 渲染暂不支持轨迹，切回 Canvas 渲染后生效',
+      contourAnimRow: '动态等高线',
+      contourAnimOn: '开启动态',
+      contourAnimOff: '切为静态',
+      contourAnimHintOn: '等高线缓慢流动变形（可选 24 / 60 / 120 FPS，关闭后为静态图案）',
+      contourAnimHintOff: '静态等高线，不做任何逐帧计算',
+      contourAnimHintReduced: '系统已开启「减少动态效果」，当前保持静态',
+      glassRow: '磨砂玻璃', glassHint: '停靠面板使用局部模糊；输入框使用同色底但不模糊，避免气泡抖动',
+      glassOff: '关闭', glassSubtle: '轻度', glassStandard: '标准', glassStrong: '浓厚',
+      contourRendererRow: '等高线绘制', contourRendererCanvas: 'Canvas', contourRendererWorker: 'Worker / WebGL',
+      contourRendererHint: '实验性后台绘制；不支持时自动回退，适合对照滚动性能',
+      contourFpsRow: '动态帧率',
+      contourFpsHint: '选择等高线动画的刷新档位',
+      contourFpsUnit: 'FPS',
+      contourSpeedRow: '动态速度',
+      contourSpeedHint: '选择等高线变形速度，不影响刷新率',
+      contourSpeedSlow: '慢速',
+      contourSpeedNormal: '标准',
+      contourSpeedFast: '快速',
+      contourScrollPauseRow: '滚动窗口动画暂停',
+      contourScrollPauseOn: '开启暂停',
+      contourScrollPauseOff: '关闭暂停',
+      contourScrollPauseHintOn: '滚动上下文窗口时暂停等高线动画，停止滚动后约 10ms 恢复',
+      contourScrollPauseHintOff: '警告：关闭后可能出现滚动卡顿',
+      contourAnimNeedLayer: '请先开启等高线背景',
+      watermarkRow: '背景水印',
+      watermarkOn: '开启水印',
+      watermarkOff: '关闭水印',
+      wmPersistRow: '水印保持显示',
+      wmPersistOn: '保持显示',
+      wmPersistOff: '仅新建页',
+      wmPersistHintOn: '在对话等非新建会话页面也显示水印（置于正文之下）',
+      wmPersistHintOff: '仅在新建会话页显示水印',
+      wmPersistNeedWm: '请先开启背景水印',
+      groupInfo: '信息显示',
+      balanceRow: '余额胶囊',
+      balanceOn: '开启显示',
+      balanceOff: '关闭显示',
+    balanceHintOn: '页面顶部显示钱包余额、今日用量与峰谷状态标，每 60 秒静默刷新一次',
+    balanceHintOff: '默认关闭；开启后只向本机宿主读取余额与本地用量，不发起外部请求',
+    }
+    const LOCALE_EN = {
+      nav: 'Endfield Theme',
+      sep: ': ',
+      /* Capitalised: these are VALUES in a "Label: Value" readout, not sentence
+         fragments, and the screenshot showed lowercase reading like a typo there. */
+      on: 'On',
+      off: 'Off',
+      groupTheme: 'THEME',
+      groupBg: 'BACKGROUND',
+      subContour: 'CONTOUR',
+      subWatermark: 'WORDMARK',
+      themeRow: 'Endfield theme',
+      themeOn: 'Turn on',
+      themeOff: 'Turn off',
+      paletteRow: 'Accent palette',
+      paletteValley: 'Valley Yellow',
+      paletteWuling: 'Wuling Cyan',
+      paletteEmber: 'Rekindle Red',
+      paletteAbyss: 'Immersed Blue',
+      paletteFoundation: 'Foundation Blue',
+      paletteHintValley: 'Default signal yellow #fff500 (the Endfield site accent)',
+      paletteHintWuling: 'Teal-cyan accent #14d0d0 for buttons, hover, selected rows and contours',
+      paletteHintEmber: 'Campaign red #FF3B2E from the Contingency Contract art — 5.33:1 on ink, sinks to #B01F14 on paper',
+      paletteHintAbyss: 'Indigo accent #7D6FFF from the Immersed Blue key art — 5.04:1 on ink, returns to the art\'s own #2831CC on paper',
+      paletteHintFoundation: 'Reliquary blue #4B93FF from The Foundation key art — 6.23:1 on ink, sinks to #1B3FB0 on paper, and renames the background mark to THE FOUNDATION',
+      radiusRow: 'Corners',
+      radiusRound: 'Rounded',
+      radiusSquare: 'Square',
+      radiusToRound: 'Use rounded',
+      radiusToSquare: 'Use square',
+      contourRow: 'Contour background',
+      contourOn: 'Turn on',
+      contourOff: 'Turn off',
+      contourHintOn: 'Topographic contour lines fill the lowest layer, beneath all content; narrow windows use a sparser line density',
+      contourHintOff: 'Off by default; draws a contour terrain texture behind the interface',
+      contourTrailRow: 'Mouse trail',
+      contourTrailOn: 'Enable trail',
+      contourTrailOff: 'Disable trail',
+      contourTrailHint: 'Locally deforms contours near the mouse, then fades; pauses in static or reduced-motion mode',
+      contourTrailHintWorker: 'Not drawn by the Worker/WebGL renderer; switch back to Canvas to use it',
+      contourAnimRow: 'Animated contours',
+      contourAnimOn: 'Animate',
+      contourAnimOff: 'Make static',
+      contourAnimHintOn: 'The field drifts at 24, 60 or 120 FPS (static pattern when off)',
+      contourAnimHintOff: 'Static contours, with no per-frame work at all',
+      contourAnimHintReduced: 'Your system asks for reduced motion, so it stays static',
+      glassRow: 'Frosted glass', glassHint: 'Local blur on the docked panel; the composer keeps an opaque tint without blur so tooltips stay stable',
+      glassOff: 'Off', glassSubtle: 'Subtle', glassStandard: 'Standard', glassStrong: 'Strong',
+      contourRendererRow: 'Contour renderer', contourRendererCanvas: 'Canvas', contourRendererWorker: 'Worker / WebGL',
+      contourRendererHint: 'Experimental background rendering with automatic fallback; compare scrolling on your device',
+      contourFpsRow: 'Animation frame rate',
+      contourFpsHint: 'Choose the contour animation refresh rate',
+      contourFpsUnit: 'FPS',
+      contourSpeedRow: 'Animation speed',
+      contourSpeedHint: 'Choose contour motion speed without changing refresh rate',
+      contourSpeedSlow: 'Slow',
+      contourSpeedNormal: 'Normal',
+      contourSpeedFast: 'Fast',
+      contourScrollPauseRow: 'Pause animation while scrolling',
+      contourScrollPauseOn: 'Pause on scroll',
+      contourScrollPauseOff: 'Keep animating',
+      contourScrollPauseHintOn: 'Pauses contour animation while scrolling and resumes about 10ms after it stops',
+      contourScrollPauseHintOff: 'Warning: scrolling may stutter when this is off',
+      contourAnimNeedLayer: 'Turn on the contour background first',
+      watermarkRow: 'Background wordmark',
+      watermarkOn: 'Turn on',
+      watermarkOff: 'Turn off',
+      wmPersistRow: 'Keep wordmark visible',
+      wmPersistOn: 'Keep visible',
+      wmPersistOff: 'New session only',
+      wmPersistHintOn: 'Also shown on conversations and other pages, behind the text',
+      wmPersistHintOff: 'Shown only on the new-session screen',
+      wmPersistNeedWm: 'Turn on the background wordmark first',
+      groupInfo: 'DISPLAY',
+      balanceRow: 'Balance capsule',
+      balanceOn: 'Show',
+      balanceOff: 'Hide',
+    balanceHintOn: 'Shows the wallet balance, today\'s usage and a peak/off-peak marker at the top of the page, refreshed silently every 60 seconds',
+    balanceHintOff: 'Off by default; when on it reads the balance and local usage from the host routes only, never from the network directly',
+    }
+
+    /* The locale service is optional, exactly like `theme` and `sessions`: the
+       in-process settings tests mount this theme with a ctx carrying only
+       theme/slots, and a composition without the locale plugin must still get a
+       working (Chinese) settings page rather than a crash. `t` therefore falls back
+       to the zh dictionary, and only the key itself as a last resort — a visible
+       key beats a blank row. */
+    const locale = ctx.get('locale')
+    let t = (key) => (Object.prototype.hasOwnProperty.call(LOCALE_ZH, key) ? LOCALE_ZH[key] : key)
+    let localeReady = false
+    if (locale !== undefined && typeof locale.register === 'function' && typeof locale.bind === 'function') {
+      /* Registered through ctx.effect so the dictionaries retire with the run;
+         re-applying the bundle would otherwise throw on the duplicate (ns, locale)
+         the service rejects by design. */
+      ctx.effect(() => locale.register(ENDFIELD_NS, { zh: LOCALE_ZH, en: LOCALE_EN }))
+      const bound = locale.bind(ENDFIELD_NS)
+      if (typeof bound === 'function') {
+        t = bound
+        localeReady = true
+      }
+    }
+
+    /* ---------- Settings page: 主题 (own settings.section) ---------- */
+    /* Palette copy keys — one map per question the row asks: what is active, and
+       what it looks like. Side by side like this, a fifth palette is a data edit
+       rather than three more ternaries to get wrong. Both maps are keyed by
+       palette id, and PALETTES owns which ids exist and in what order the <select>
+       offers them — so the option list, the allow-list in the change handler and
+       the runtime class table can never drift apart. */
+    const PALETTE_NAME = { valley: 'paletteValley', wuling: 'paletteWuling', ember: 'paletteEmber', abyss: 'paletteAbyss', foundation: 'paletteFoundation' }
+    const PALETTE_HINT = { valley: 'paletteHintValley', wuling: 'paletteHintWuling', ember: 'paletteHintEmber', abyss: 'paletteHintAbyss', foundation: 'paletteHintFoundation' }
+    const slots = ctx.get('slots')
+    const disposeRows = []
+    let disposeSettings = () => { disposeRows.forEach((d) => d()) }
+    if (slots !== undefined) {
+      slots.inject('settings.section', () => {
+        const d = slots.register(
+        /* `label` is a THUNK, not a string: the slot contract re-evaluates it per
+           read, so the nav row follows a language switch with no re-registration.
+
+           `locale` is declared ONLY when a locale service actually exists. It is not
+           what drives the re-render — ui-renderer's useLocaleRevision subscribes
+           EVERY outlet to the locale revision, so this panel re-renders on a language
+           switch either way, and the body reads `t` from the apply closure rather than
+           from the injected seat. What declaring it buys is the framework's own
+           re-derivation of that seat; what it COSTS when the service is missing is a
+           hard failure — ui-renderer throws SlotAssemblyError ("entry declares locale
+           namespace ... but no locale face is installed") for an entry declaring a
+           namespace with no installed face. Declaring it unconditionally would turn a
+           composition without the locale plugin from "settings page in Chinese" into
+           "settings page crashes", so the key is spread in only when present. */
+        Object.assign(
+          { name: 'settings.section', id: 'theme-endfield', order: 35, label: () => t('nav') },
+          localeReady ? { locale: ENDFIELD_NS } : {}
+        ),
+        () => {
+          const R = (typeof React !== 'undefined') ? React : ((typeof require === 'function') ? require('react') : null)
+          if (!R) return null
+          const [enabled, setEnabled] = R.useState(isEnabled())
+          const [wmOn, setWmOn] = R.useState(isWatermarkOn())
+          const [wmPersist, setWmPersist] = R.useState(isWatermarkPersistOn())
+          const [contourOn, setContourOn] = R.useState(isContourOn())
+          const [contourAnim, setContourAnim] = R.useState(isContourAnimOn())
+          const [contourTrailOn, setContourTrailOn] = R.useState(isContourTrailOn())
+          const [contourRenderer, setContourRenderer] = R.useState(readContourRenderer())
+          const [contourFps, setContourFps] = R.useState(readContourFps())
+          const [contourSpeed, setContourSpeed] = R.useState(readContourSpeed())
+          const [contourScrollPause, setContourScrollPause] = R.useState(isContourScrollPauseOn())
+          const [palette, setPalette] = R.useState(readPalette())
+          const [glass, setGlass] = R.useState(readGlass())
+          const [mode, setMode] = R.useState(prefsGet(RADIUS_KEY) || 'square')
+          const [balanceOn, setBalanceOn] = R.useState(isBalanceCapsuleOn())
+          /* 二级折叠子节的展开表。一个对象存全部子节（id -> bool），而不是每个
+             子节一个 useState：这些子节由同一个 render 函数内联构造，没有独立
+             的组件类型，逐节建 hook 既无法命名也无法稳定计数。缺省（未登记）
+             即收起，所以每次打开设置页都从最紧凑的目录开始；这是纯 UI 状态，
+             不进持久化偏好（durable section 只收功能开关）。测试桩的 setter
+             是 no-op，同样依赖「body 始终渲染、仅以 hidden 收起」来在收起态
+             下保持整棵行树可遍历。 */
+          const [openSubs, setOpenSubs] = R.useState({})
+          const toggleSub = (id) => setOpenSubs((prev) => ({ ...prev, [id]: !prev[id] }))
+          /* Re-sync the panel onto the settings section when it finally arrives.
+             Every useState above seeded itself from prefsGet() during the FIRST
+             render — which, on a real page load, happens while the Host is still
+             sending the section, so each read fell back to the schema default.
+             Without this effect the switches stayed frozen at those defaults for
+             the whole session (the theme's own surfaces recovered, because
+             reconcileFromPrefs re-derives them, but the panel's React state had
+             no such path): the user sees their settings "reset after refresh"
+             even though the values were on disk and the theme was applying them.
+
+             Subscribing to the store rather than reading once at settle time is
+             deliberate: a subscription also keeps the panel honest when the Host or
+             another surface changes a value mid-session.
+             prefsEmit runs on every transport snapshot and on every local edit, so
+             this simply re-derives the same reads the initializers used; React
+             bails out of the re-render when a value is unchanged.
+
+             `useEffect` is feature-detected the way the rest of this panel
+             feature-detects React: it must render on a host (or test double)
+             whose React face does not expose the hook rather than throwing
+             during render. Losing the effect only costs the live re-sync, which
+             is no worse than the behaviour before this fix. */
+          if (typeof R.useEffect === 'function') {
+            panelMounted = true
+            /* Re-derive every switch from the store. Kept as one named function so
+               the mount pass and every later subscription event run identical
+               reads — a switch can never be re-synced from a different source
+               than the one the initializers used. */
+            const resyncPanelFromPrefs = () => {
+              setEnabled(isEnabled())
+              setWmOn(isWatermarkOn())
+              setWmPersist(isWatermarkPersistOn())
+              setContourOn(isContourOn())
+              setContourAnim(isContourAnimOn())
+              setContourTrailOn(isContourTrailOn())
+              setContourRenderer(readContourRenderer())
+              setContourFps(readContourFps())
+              setContourSpeed(readContourSpeed())
+              setContourScrollPause(isContourScrollPauseOn())
+              setPalette(readPalette())
+              setGlass(readGlass())
+              setMode(prefsGet(RADIUS_KEY) || 'square')
+              setBalanceOn(isBalanceCapsuleOn())
+            }
+            R.useEffect(() => {
+              /* Subscribe FIRST, then re-derive once. A subscription alone is not
+                 enough: the panel can finish mounting AFTER the section already
+                 settled, in which case the ready transition that would have
+                 notified it has already been emitted and no later event is
+                 guaranteed (the mirror only re-reads on a Host document change or
+                 a reconnect). Running the pass here makes the panel's state
+                 converge whenever it mounts, with no dependence on
+                 having been present for the transition. */
+              const unsubscribe = prefsSubscribe(resyncPanelFromPrefs)
+              resyncPanelFromPrefs()
+              return unsubscribe
+            }, [])
+          }
+          const rowStyle = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', padding: '12px 0', borderBottom: '1px solid var(--dsw-alias-border-l1)' }
+          const labelStyle = { color: 'var(--dsw-alias-label-primary)', fontSize: '13px', fontWeight: 500, lineHeight: '1.5' }
+          // Sub-label explaining what a switch does, so the row is self-describing.
+          const hintStyle = { display: 'block', color: 'var(--dsw-alias-label-tertiary)', fontSize: '12px', fontWeight: 400, lineHeight: '1.5', marginTop: '2px' }
+          const btnStyleFor = (on, disabled) => {
+            /* The switches are themed BY the theme they configure, so while the
+               theme is ON the "on" fill reads from the palette variable rather
+               than a literal — an inline #fff500 here would keep every enabled
+               button yellow while the rest of the UI turned cyan.
+
+               But --edge-accent / --edge-btn-muted live in the theme's own
+               stylesheet, which unmount() removes when the theme is switched
+               OFF. The hardcoded ink (#000) would then sit on a transparent
+               button — invisible in dark mode, where the app panel is dark.
+               So when the theme is OFF these buttons fall back to app-native
+               tokens (filled chip for "on", outline for "off"), which are the
+               same surfaces the rest of the settings page uses. */
+            const themed = enabled
+            return {
+              color: !themed ? 'var(--dsw-alias-label-primary)' : (on ? '#000' : 'var(--dsw-alias-label-primary)'),
+              background: !themed
+                ? (on ? 'var(--dsw-alias-interactive-bg-hover-solid)' : 'transparent')
+                : (on ? 'var(--edge-accent)' : 'var(--edge-btn-muted)'),
+              border: '1px solid var(--dsw-alias-border-l2)',
+              borderRadius: mode === 'round' ? '999px' : '0',
+              padding: '4px 14px',
+              fontSize: '12px',
+              // A disabled control has to look disabled, not merely ignore clicks.
+              cursor: disabled ? 'not-allowed' : 'pointer',
+              opacity: disabled ? 0.45 : 1,
+              whiteSpace: 'nowrap',
+            }
+          }
+          const setGlassValue = (value) => {
+            if (!GLASS_OPTIONS.includes(value)) return
+            prefsSet(GLASS_KEY, value)
+            setGlass(value)
+            syncGlass()
+          }
+          const setContourRendererValue = (value) => {
+            if (value !== 'canvas' && value !== 'worker-webgl') return
+            prefsSet(CONTOUR_RENDERER_KEY, value)
+            setContourRenderer(value)
+            syncContour()
+          }
+          /* ---------- toggles ----------
+             EVERY handler below derives its `next` value from the STORE
+             (prefsGet / the is* / read* readers), never from the React state
+             variable of the same name. Those two can disagree, and when they do
+             the toggle writes the WRONG value to the durable section:
+
+               - the initial useState(readPalette()) runs while the Host section
+                 is still 'loading', so it seeds the schema DEFAULT;
+               - the mount effect re-derives it, but that pass and any later
+                 subscription pass only run on a store event, so a panel that
+                 mounted mid-transition can still be showing a default;
+               - prefsGetValue overlays prefsLocalEdited on top of the fetched
+                 section, so the store and the rendered switch are two different
+                 reads by construction.
+
+             Reading the store here makes the click a decision about the CURRENT
+             durable value rather than about whatever the last render happened to
+             capture, so a stale panel can no longer persist a default over a
+             real choice. The state setter still runs, so the UI follows. */
+          const toggleTheme = () => {
+            const next = !isEnabled()
+            prefsSet(ENABLED_KEY, next ? '1' : '0')
+            setEnabled(next)
+            if (next) {
+              mount()
+              syncWatermarkVisibility()
+              syncContour()
+            } else {
+              unmount()
+              syncWatermarkVisibility()
+            }
+          }
+          const toggleContour = () => {
+            const next = !isContourOn()
+            prefsSet(CONTOUR_KEY, next ? '1' : '0')
+            setContourOn(next)
+            syncContour()
+          }
+          /* Palette switch. Everything visual is carried by the class flip inside
+             syncPaletteClass(); the only thing that needs explicit work is the
+             contour canvas, because a canvas stroke cannot read a CSS variable.
+             The redraw is called directly rather than left to a later observer so
+             the sheet changes in the same frame as the rest of the UI.
+
+             A <select> rather than a cycle button. With four palettes, "click
+             until the one you want comes around" stopped being a control and
+             became a memory game — the button also had to answer a question
+             nobody asked ("what is next?") instead of showing the choices. The
+             dropdown lists every palette at once and the current one is the
+             value, so nothing has to be inferred from the previous state.
+
+             `value` is the OPTION the user picked, not a captured React state:
+             after a language switch or a late-served section the panel's state
+             can lag, but the intent of a pick is still exactly what the option
+             says. PALETTES is the allow-list (the same array the option list is
+             built from), so a corrupt or hand-crafted event cannot persist a
+             palette no stylesheet defines. */
+          const setPaletteValue = (value) => {
+            if (PALETTES.indexOf(value) === -1) return
+            prefsSet(PALETTE_KEY, value)
+            setPalette(value)
+            syncPaletteClass()
+            if (contourWrap !== null) contourRefresh(false)
+          }
+          const toggleContourTrail = () => {
+            const next = !isContourTrailOn()
+            prefsSet(CONTOUR_TRAIL_KEY, next ? '1' : '0')
+            setContourTrailOn(next)
+            syncContour()
+          }
+          const toggleContourAnim = () => {
+            const next = !isContourAnimOn()
+            prefsSet(CONTOUR_ANIM_KEY, next ? '1' : '0')
+            setContourAnim(next)
+            if (!next) {
+              contourScrollPaused = false
+              if (contourScrollTimer !== null && typeof clearTimeout === 'function') clearTimeout(contourScrollTimer)
+              contourScrollTimer = null
+            }
+            syncContour()
+          }
+          const setContourFpsValue = (value) => {
+            const next = Number(value)
+            if (!CONTOUR_FPS_OPTIONS.includes(next)) return
+            prefsSet(CONTOUR_FPS_KEY, String(next))
+            setContourFps(next)
+          }
+          const setContourSpeedValue = (value) => {
+            const next = Number(value)
+            if (!CONTOUR_SPEED_OPTIONS.includes(next)) return
+            prefsSet(CONTOUR_SPEED_KEY, String(next))
+            setContourSpeed(next)
+          }
+          const toggleContourScrollPause = () => {
+            const next = !isContourScrollPauseOn()
+            prefsSet(CONTOUR_SCROLL_PAUSE_KEY, next ? '1' : '0')
+            setContourScrollPause(next)
+            if (!next) {
+              contourScrollPaused = false
+              if (contourScrollTimer !== null && typeof clearTimeout === 'function') clearTimeout(contourScrollTimer)
+              contourScrollTimer = null
+              contourSwitchSig = ''
+              contourApplySwitches()
+            }
+          }
+          const toggleWm = () => {            const next = !isWatermarkOn()
+            prefsSet(WATERMARK_KEY, next ? '1' : '0')
+            setWmOn(next)
+            syncWatermarkVisibility()
+          }
+          const toggleWmPersist = () => {
+            const next = !isWatermarkPersistOn()
+            prefsSet(WATERMARK_PERSIST_KEY, next ? '1' : '0')
+            setWmPersist(next)
+            syncWatermarkVisibility()
+          }
+          const toggleBalance = () => {
+            const next = !isBalanceCapsuleOn()
+            prefsSet(BALANCE_KEY, next ? '1' : '0')
+            setBalanceOn(next)
+            syncBalanceCapsule()
+          }
+          const toggleMode = () => {
+            const next = (prefsGet(RADIUS_KEY) || 'square') === 'round' ? 'square' : 'round'
+            prefsSet(RADIUS_KEY, next)
+            setMode(next)
+            if (next === 'round') document.body.classList.add('theme-endfield-round')
+            else document.body.classList.remove('theme-endfield-round')
+          }
+          const pageStyle = { maxWidth: '640px', padding: '4px 0 16px' }
+          /* The switches are grouped into three concerns so the page can be
+             scanned instead of read as a flat list: 主题 (master switch +
+             appearance), 背景 (contour sheet + watermark) and 信息显示 (the
+             wallet balance capsule).
+             Each group is an editorial numbered header; rows keep their stable
+             React keys. The last row of each group drops its divider so the next
+             group header's own rule is the only line between groups.
+
+             The header shows the group name in the ACTIVE language plus a latin
+             all-caps line. Under English both would collapse to the same word, so
+             the second line is dropped there rather than printed twice — the latin
+             line is editorial styling for the Chinese name, not a translation. */
+          const groupTitle = (no, key, first) => {
+            const name = t(key)
+            const latin = LOCALE_EN[key]
+            const parts = [
+              R.createElement('span', { key: 'mark', 'aria-hidden': 'true', style: { width: '4px', height: '14px', flex: '0 0 auto', background: 'currentColor' } }),
+              R.createElement('span', { key: 'cn', style: { fontSize: '12px', fontWeight: 600, letterSpacing: '0.14em', lineHeight: '1.5' } }, no + ' ' + name),
+            ]
+            if (latin !== undefined && latin !== name) {
+              parts.push(R.createElement('span', { key: 'en', style: { fontSize: '10px', fontWeight: 500, letterSpacing: '0.2em', opacity: 0.72, lineHeight: '1.5' } }, latin))
+            }
+            return R.createElement('div', {
+              key: 'group-title-' + no,
+              className: 'endfield-settings-group-title',
+              style: {
+                display: 'flex', alignItems: 'center', gap: '8px',
+                marginTop: first ? '0' : '26px', paddingBottom: '8px',
+                borderBottom: '1px solid var(--dsw-alias-border-l1)',
+              },
+            }, parts)
+          }
+          /** "<row label>: <on|off>" — one spelling for every status row. */
+          const stateOf = (on) => t(on ? 'on' : 'off')
+          /* 二级折叠子节（组 > 子节 > 行）。头部是全宽按钮：左侧小刻线 + 中文名
+             + 拉丁大写（与组头同一套 editorial 语言，但整体降一级），右侧可选
+             状态摘要 + 随展开态翻转的 +/− 刻字箭头；展开态同时由 aria-expanded
+             表达，提示不写进行内（收起的九个子节头会把同一段文案重复九次）。
+             body 始终渲染、仅以 hidden 属性收起：行不离开元素树，store 订阅、
+             disabled 推导与测试的树遍历都不因折叠状态而改变；status 摘要让用户
+             在收起时仍能看到该节主开关的读数。类名避开主题 hover 反转规则的
+             语义子串（item/row/card/tab…），折叠头的文字颜色全程自持。 */
+          const subSection = (id, key, status, rows) => {
+            const open = openSubs[id] === true
+            const bodyId = 'endfield-sub-' + id
+            const head = [
+              R.createElement('span', { key: 'mark', 'aria-hidden': 'true', style: { width: '3px', height: '11px', flex: '0 0 auto', background: 'currentColor', opacity: 0.55 } }),
+              R.createElement('span', { key: 'cn', style: { fontSize: '12px', fontWeight: 600, letterSpacing: '0.12em', lineHeight: '1.5' } }, t(key)),
+            ]
+            const latin = LOCALE_EN[key]
+            if (latin !== undefined && latin !== t(key)) {
+              head.push(R.createElement('span', { key: 'en', style: { fontSize: '10px', fontWeight: 500, letterSpacing: '0.18em', opacity: 0.6, lineHeight: '1.5' } }, latin))
+            }
+            head.push(R.createElement('span', { key: 'gap', 'aria-hidden': 'true', style: { flex: '1 1 auto' } }))
+            if (status !== undefined) {
+              head.push(R.createElement('span', { key: 'status', style: { fontSize: '11px', opacity: 0.66, lineHeight: '1.5' } }, status))
+            }
+            head.push(R.createElement('span', { key: 'arrow', 'aria-hidden': 'true', style: { flex: '0 0 auto', fontSize: '13px', lineHeight: '1' } }, open ? '−' : '+'))
+            return R.createElement('div', { key: 'sub-' + id, className: 'endfield-settings-sub' }, [
+              R.createElement('button', {
+                key: 'head',
+                type: 'button',
+                className: 'endfield-settings-sub-toggle',
+                onClick: () => toggleSub(id),
+                'aria-expanded': open,
+                'aria-controls': bodyId,
+                style: {
+                  display: 'flex', alignItems: 'center', gap: '8px', width: '100%',
+                  padding: '10px 0', background: 'transparent', border: 'none',
+                  borderBottom: '1px solid var(--dsw-alias-border-l1)',
+                  color: 'inherit', textAlign: 'left', cursor: 'pointer',
+                },
+              }, head),
+              R.createElement('div', { key: 'sub-body-' + id, id: bodyId, hidden: !open, className: 'endfield-settings-sub-body' }, rows),
+            ])
+          }
+          const row = (key, last, children) => R.createElement('div', { key, style: last ? { ...rowStyle, borderBottom: 'none' } : rowStyle }, children)
+          return R.createElement('div', { className: 'endfield-settings', style: pageStyle }, [
+            /* --- 01 主题：总开关在最前，随后是配色与圆角 --- */
+            R.createElement('div', { key: 'group-theme' }, [
+              groupTitle('01', 'groupTheme', true),
+              row('theme', false, [
+                R.createElement('span', { style: labelStyle }, t('themeRow') + t('sep') + stateOf(enabled)),
+                R.createElement('button', { type: 'button', onClick: toggleTheme, style: btnStyleFor(enabled) }, t(enabled ? 'themeOff' : 'themeOn'))
+              ]),
+              row('palette', false, [
+                R.createElement('span', { style: labelStyle },
+                  t('paletteRow') + t('sep') + t(PALETTE_NAME[palette] || PALETTE_NAME.valley),
+                  R.createElement('span', { style: hintStyle },
+                    t(PALETTE_HINT[palette] || PALETTE_HINT.valley)
+                  )
+                ),
+                R.createElement('span', { style: { display: 'flex', gap: '8px', flex: '0 0 auto', alignItems: 'center' } },
+                  // A colour switch should show the colour it offers, not only name it:
+                  // the dropdown can only print the name, so the live accent stays
+                  // beside it as a chip. --edge-accent only exists while the theme
+                  // stylesheet is mounted; with the theme off the chip falls back to
+                  // the app's own filled surface so it stays visible.
+                  R.createElement('span', {
+                    'aria-hidden': 'true',
+                    style: {
+                      width: '14px',
+                      height: '14px',
+                      flex: '0 0 auto',
+                      background: enabled ? 'var(--edge-accent)' : 'var(--dsw-alias-interactive-bg-hover-solid)',
+                      border: '1px solid var(--dsw-alias-border-l2)',
+                      borderRadius: mode === 'round' ? '999px' : '0',
+                    },
+                  }),
+                  R.createElement('select', {
+                    'aria-label': t('paletteRow'), value: palette,
+                    onChange: (event) => setPaletteValue(event.target.value),
+                    style: { color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-layer-1)',
+                      border: '1px solid var(--dsw-alias-border-l2)', padding: '6px 10px' },
+                  }, PALETTES.map((value) => R.createElement('option', { key: value, value },
+                    t(PALETTE_NAME[value] || PALETTE_NAME.valley))))
+                )
+              ]),
+              row('glass', false, [
+                R.createElement('span', { style: labelStyle }, t('glassRow'),
+                  R.createElement('span', { style: hintStyle }, t('glassHint'))),
+                R.createElement('select', {
+                  'aria-label': t('glassRow'), value: glass,
+                  onChange: (event) => setGlassValue(event.target.value),
+                  style: { color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-layer-1)',
+                    border: '1px solid var(--dsw-alias-border-l2)', padding: '6px 10px' },
+                }, GLASS_OPTIONS.map((value) => R.createElement('option', { key: value, value },
+                  t({ off: 'glassOff', subtle: 'glassSubtle', standard: 'glassStandard', strong: 'glassStrong' }[value]))))
+              ]),
+              row('radius', true, [
+                R.createElement('span', { style: labelStyle }, t('radiusRow') + t('sep') + t(mode === 'round' ? 'radiusRound' : 'radiusSquare')),
+                R.createElement('button', { type: 'button', onClick: toggleMode, style: btnStyleFor(mode === 'round') }, t(mode === 'round' ? 'radiusToSquare' : 'radiusToRound'))
+              ]),
+            ]),
+            /* --- 02 背景：等高线 + 水印，各自的主开关在前、附属开关在后 --- */
+            R.createElement('div', { key: 'group-bg' }, [
+              groupTitle('02', 'groupBg', false),
+              subSection('contour', 'subContour', stateOf(contourOn), [
+              row('contour', false, [
+                R.createElement('span', { style: labelStyle },
+                  t('contourRow') + t('sep') + stateOf(contourOn),
+                  R.createElement('span', { style: hintStyle },
+                    // The sheet follows the palette, so the hint must not name one colour.
+                    t(contourOn ? 'contourHintOn' : 'contourHintOff')
+                  )
+                ),
+                R.createElement('button', { type: 'button', onClick: toggleContour, style: btnStyleFor(contourOn) }, t(contourOn ? 'contourOff' : 'contourOn'))
+              ]),
+              row('contour-anim', false, [
+                R.createElement('span', { style: labelStyle },
+                  t('contourAnimRow') + t('sep') + stateOf(contourAnim),
+                  R.createElement('span', { style: hintStyle },
+                    // Say so when the OS preference is overriding the switch, rather
+                    // than letting it look like the toggle is broken.
+                    (contourAnim && prefersReducedMotion())
+                      ? t('contourAnimHintReduced')
+                      : t(contourAnim ? 'contourAnimHintOn' : 'contourAnimHintOff')
+                  )
+                ),
+                R.createElement('button', {
+                  type: 'button',
+                  onClick: toggleContourAnim,
+                  style: btnStyleFor(contourAnim, !contourOn),
+                  // Only meaningful while the layer itself is on.
+                  disabled: !contourOn,
+                  title: contourOn ? '' : t('contourAnimNeedLayer'),
+                }, t(contourAnim ? 'contourAnimOff' : 'contourAnimOn'))
+              ]),
+              row('contour-trail', false, [
+                R.createElement('span', { style: labelStyle },
+                  t('contourTrailRow') + t('sep') + stateOf(contourTrailOn),
+                  R.createElement('span', { style: hintStyle },
+                    // Say so when the selected renderer cannot draw the trail,
+                    // rather than letting the switch look broken.
+                    (contourTrailOn && contourRenderer === 'worker-webgl')
+                      ? t('contourTrailHintWorker')
+                      : t('contourTrailHint')
+                  )
+                ),
+                R.createElement('button', {
+                  type: 'button', onClick: toggleContourTrail,
+                  style: btnStyleFor(contourTrailOn, !contourOn), disabled: !contourOn,
+                  title: contourOn ? '' : t('contourAnimNeedLayer'),
+                }, t(contourTrailOn ? 'contourTrailOff' : 'contourTrailOn'))
+              ]),
+              row('contour-renderer', false, [
+                R.createElement('span', { style: labelStyle }, t('contourRendererRow'),
+                  R.createElement('span', { style: hintStyle }, t('contourRendererHint'))),
+                R.createElement('select', { 'aria-label': t('contourRendererRow'), value: contourRenderer,
+                  onChange: (event) => setContourRendererValue(event.target.value),
+                  style: { color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-layer-1)',
+                    border: '1px solid var(--dsw-alias-border-l2)', padding: '6px 10px' } },
+                  R.createElement('option', { value: 'canvas' }, t('contourRendererCanvas')),
+                  R.createElement('option', { value: 'worker-webgl' }, t('contourRendererWorker')))
+              ]),
+              row('contour-fps', false, [
+                R.createElement('span', { style: labelStyle },
+                  t('contourFpsRow') + t('sep') + contourFps + t('contourFpsUnit'),
+                  R.createElement('span', { style: hintStyle }, t('contourFpsHint'))
+                ),
+                R.createElement('span', { style: { display: 'flex', gap: '4px', flex: '0 0 auto' } },
+                  ...CONTOUR_FPS_OPTIONS.map((fps) => R.createElement('button', {
+                    key: 'fps-' + fps,
+                    type: 'button',
+                    onClick: () => setContourFpsValue(fps),
+                    style: btnStyleFor(contourFps === fps, !contourOn),
+                    disabled: !contourOn,
+                    title: contourOn ? '' : t('contourAnimNeedLayer'),
+                  }, String(fps)))
+                )
+              ]),
+              row('contour-speed', false, [
+                R.createElement('span', { style: labelStyle },
+                  t('contourSpeedRow') + t('sep') + t(contourSpeed === 1 ? 'contourSpeedSlow' : contourSpeed === 4 ? 'contourSpeedFast' : 'contourSpeedNormal'),
+                  R.createElement('span', { style: hintStyle }, t('contourSpeedHint'))
+                ),
+                R.createElement('span', { style: { display: 'flex', gap: '4px', flex: '0 0 auto' } },
+                  ...CONTOUR_SPEED_OPTIONS.map((speed) => R.createElement('button', {
+                    key: 'speed-' + speed,
+                    type: 'button',
+                    onClick: () => setContourSpeedValue(speed),
+                    style: btnStyleFor(contourSpeed === speed, !contourOn),
+                    disabled: !contourOn,
+                    title: contourOn ? '' : t('contourAnimNeedLayer'),
+                  }, t(speed === 1 ? 'contourSpeedSlow' : speed === 4 ? 'contourSpeedFast' : 'contourSpeedNormal')))
+                )
+              ]),
+              row('contour-scroll-pause', true, [
+                R.createElement('span', { style: labelStyle },
+                  t('contourScrollPauseRow') + t('sep') + stateOf(contourScrollPause),
+                  R.createElement('span', { style: hintStyle },
+                    t(contourScrollPause ? 'contourScrollPauseHintOn' : 'contourScrollPauseHintOff')
+                  )
+                ),
+                R.createElement('button', {
+                  type: 'button',
+                  onClick: toggleContourScrollPause,
+                  style: btnStyleFor(contourScrollPause, !contourOn),
+                  disabled: !contourOn,
+                  title: contourOn ? '' : t('contourAnimNeedLayer'),
+                }, t(contourScrollPause ? 'contourScrollPauseOff' : 'contourScrollPauseOn'))
+              ]),
+              ]),
+              subSection('watermark', 'subWatermark', stateOf(wmOn), [
+              row('watermark', false, [
+                R.createElement('span', { style: labelStyle }, t('watermarkRow') + t('sep') + stateOf(wmOn)),
+                R.createElement('button', { type: 'button', onClick: toggleWm, style: btnStyleFor(wmOn) }, t(wmOn ? 'watermarkOff' : 'watermarkOn'))
+              ]),
+              row('watermark-persist', true, [
+                R.createElement('span', { style: labelStyle },
+                  t('wmPersistRow') + t('sep') + stateOf(wmPersist),
+                  R.createElement('span', { style: hintStyle },
+                    t(wmPersist ? 'wmPersistHintOn' : 'wmPersistHintOff')
+                  )
+                ),
+                R.createElement('button', {
+                  type: 'button',
+                  onClick: toggleWmPersist,
+                  style: btnStyleFor(wmPersist, !wmOn),
+                  // The switch only has meaning while the watermark itself is on.
+                  disabled: !wmOn,
+                  title: wmOn ? '' : t('wmPersistNeedWm'),
+                }, t(wmPersist ? 'wmPersistOff' : 'wmPersistOn'))
+              ]),
+              ]),
+            ]),
+            /* --- 03 信息显示：钱包余额胶囊，默认关闭，只有开关没有二级子节 --- */
+            R.createElement('div', { key: 'group-info' }, [
+              groupTitle('03', 'groupInfo', false),
+              row('balance', true, [
+                R.createElement('span', { style: labelStyle },
+                  t('balanceRow') + t('sep') + stateOf(balanceOn),
+                  R.createElement('span', { style: hintStyle },
+                    t(balanceOn ? 'balanceHintOn' : 'balanceHintOff')
+                  )
+                ),
+                R.createElement('button', { type: 'button', onClick: toggleBalance, style: btnStyleFor(balanceOn) }, t(balanceOn ? 'balanceOff' : 'balanceOn'))
+              ]),
+            ]),
+          ])
+        }
+      )
+      disposeRows.push(d)
+      return d
+    })
+    }
+
+    ctx.effect(() => () => {
+      unmount()
+      // Release the idempotency flag so a re-apply after this dispose can mount
+      // the theme again; leaving it set killed the theme until a hard reload.
+      // The build marker goes with it: a disposed page must look un-mounted to
+      // the next apply() no matter which build performs it.
+      if (typeof window !== 'undefined') {
+        window.__dshThemeEndfieldApplied = false
+        delete window.__dshThemeEndfieldBuild
+      }
+      if (watermarkObserver) watermarkObserver.disconnect()
+      /* A deferred observer install may still be waiting on DOMContentLoaded when
+         the run ends; drop the pending listener so a disposed run is not wired
+         back into the page. removeEventListener is a no-op when it never fired
+         or already ran ({ once }), so both branches are safe. */
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('DOMContentLoaded', watermarkObserverLate)
+        document.removeEventListener('DOMContentLoaded', contourSchemeObserverLate)
+      }
+      if (watermarkRaf !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(watermarkRaf)
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('resize', onWatermarkResize)
+      if (watermarkEl && watermarkEl.parentNode) watermarkEl.parentNode.removeChild(watermarkEl)
+      if (contourScrollTimer !== null && typeof clearTimeout === 'function') clearTimeout(contourScrollTimer)
+      contourScrollTimer = null
+      contourScrollPaused = false
+      // Both scroll listeners went on in capture mode, so both have to come off the
+      // same way — dropping only 'scroll' leaks a scrollend listener per plugin run.
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('scroll', onContourScrollEvent, true)
+        window.removeEventListener('scrollend', onContourScrollEndEvent, true)
+      }
+      // The contour layer owns a rAF handle, a ResizeObserver, a MutationObserver
+      // and two canvases — every one of them has to go with the run.
+      contourTeardown()
+      if (contourSchemeObserver) contourSchemeObserver.disconnect()
+      disposeSettings()
+    })
+  }
+
+		exports.name = "dsh-theme-endfield";
+		exports.inject = ["theme"];
+		exports.apply = apply;
+		return module.exports;
+	}
+});
