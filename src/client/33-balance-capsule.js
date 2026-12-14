@@ -1,20 +1,23 @@
     /* ---------- 顶部余额胶囊 ----------
-       A fixed stadium at the top of the frame showing three live reads from the
-       DeepSeek account as three equal-rank cells divided by hairlines: the wallet
-       balance, today's token usage, and the peak/off-peak state with a live
-       countdown to the next switch (峰时 2:13 转谷). Styled after the Endfield
-       HUD plate: dark pill, white three-layer square mark, a small letter-spaced
-       tag beside big tabular digits.
+       A fixed stadium at the top of the frame showing three reads as three
+       equal-rank cells divided by hairlines: the wallet balance, 今日 and 本月
+       spend side by side inside one cell, and the peak/off-peak state with a
+       live countdown to the next switch (峰时 2:13 转谷). Styled after the
+       Endfield HUD plate: dark pill, white three-layer square mark, a small
+       letter-spaced tag beside big tabular digits.
 
-       WHY THREE CELLS AND NOT ONE RUN-ON LINE. The old plate glued a tiny 今日
-       count onto the wallet reading, so today's usage read as a footnote and the
-       three values ran together. Equal cells with the same tag/digit typography
-       give every read the same weight; the hairline is the only separator.
+       WHY MONEY, NOT TOKENS. token 数不是用户关心的量 —— 这一次花了多少钱才是。
+       钱也不能自己按 token 折算（三段单价 × 模型 × 峰谷倍率），所以两格都直接
+       写 dsh-cost-meter 的账本聚合结果，没有计费记录时写 `—`。
+
+       WHY 今日 AND 本月 SHARE ONE CELL. 它们是同一个量的两个时间尺度，只用一段
+       留白分组；在中间再插一条竖线会把它们读成两件不相干的事，窄窗口下还白占
+       一格分隔宽度。整条因此只有两根线：余额之后、费用之后。
 
        WHY A HOST ROUTE. Only Host consumers can obtain the request credential
-       the account service needs, and only the host can read other sessions'
-       logs, so the page cannot answer either question itself — it polls
-       /theme-endfield/balance and /theme-endfield/usage (index.js
+       the account service needs, and only the host holds the cost-meter
+       service, so the page cannot answer either question itself — it polls
+       /theme-endfield/balance and /theme-endfield/cost (index.js
        registerBalanceBridge) and renders whatever arrives. A failed or empty
        answer keeps the last known values on screen instead of flashing an error
        state; a 60s poll keeps a drifted display within a minute of the truth at
@@ -30,7 +33,7 @@
        click aimed at the header behind it. */
     const BALANCE_KEY = 'balanceCapsule'
     const BALANCE_URL = '/theme-endfield/balance'
-    const BALANCE_USAGE_URL = '/theme-endfield/usage'
+    const BALANCE_COST_URL = '/theme-endfield/cost'
     const BALANCE_POLL_MS = 60000
 
     /* 停靠位与防遮挡偏好。键名沿用原设置项，未写入偏好时按原默认值解析：
@@ -106,26 +109,16 @@
       }
       return null
     }
-    /* 一小时以上给「时:分」，一小时以内给「分:秒」，跨天给「N天N时」——永远不超过
-       6 个字符。倒计时是读数，不是第二行文字，所以宽度靠 ch 定死，不让它抖。 */
+    /* 三档都带单位，省得「48:00」被读成 48 小时：跨天「1天15时」、一小时以上
+       「15时48分」、一小时以内「48分30秒」。小时数只在本天内取模，永远 < 24。 */
     const balanceCountdownText = (ms) => {
       const total = Math.max(0, Math.floor(ms / 1000))
-      const pad = (n) => (n < 10 ? '0' + n : String(n))
       const days = Math.floor(total / 86400)
       const hours = Math.floor((total % 86400) / 3600)
       const minutes = Math.floor((total % 3600) / 60)
       if (days > 0) return days + '天' + hours + '时'
-      if (hours > 0) return hours + ':' + pad(minutes)
-      return pad(minutes) + ':' + pad(total % 60)
-    }
-
-    /* Token counts read as a glance, not a ledger: 940 / 12.4k / 1.2M. */
-    const balanceCompactTokens = (n) => {
-      const value = Number(n)
-      if (!Number.isFinite(value) || value <= 0) return '0'
-      if (value >= 1000000) return (value / 1000000).toFixed(1) + 'M'
-      if (value >= 1000) return (value / 1000).toFixed(1) + 'k'
-      return String(Math.round(value))
+      if (hours > 0) return hours + '时' + minutes + '分'
+      return minutes + '分' + (total % 60) + '秒'
     }
 
     const isBalanceCapsuleOn = () => prefsGet(BALANCE_KEY) === '1'
@@ -285,29 +278,27 @@
       if (node) node.textContent = text
     }
 
-    /* 金额与「还能撑几天」：余额来自 /balance（字符串），费用来自 /usage 的
-       cost 块（dsh-cost-meter 的账本聚合）。两个来源各自可能先到，谁到都重算一次
-       可撑天数，不做缓存。 */
-    let balanceMoney = null
+    /* 费用来自 /cost 的 cost 块（dsh-cost-meter 的账本聚合，宿主已按账本里的汇率
+       换算成展示币种）。它给回 null 的意思是「那段时间没有计费调用」，和 ¥0.00
+       不是一回事：null 就让格子写 `—`。 */
     let balanceCost = null
-    const balanceCny = (value) => {
+    const balanceCostSign = (cost) => {
+      if (cost && typeof cost.sign === 'string' && cost.sign) return cost.sign
+      return cost && cost.currency === 'USD' ? '$' : '¥'
+    }
+    const balanceAmount = (value) => {
       if (!Number.isFinite(value)) return '—'
-      if (value > 0 && value < 0.01) return '<¥0.01'
-      return '¥' + value.toFixed(2)
+      if (value > 0 && value < 0.01) return '<0.01'
+      return value.toFixed(2)
     }
-    const balanceDaysText = () => {
-      if (balanceMoney === null || balanceCost === null) return '—'
-      if (balanceCost.recent === null || !(balanceCost.recentDays > 0)) return '—'
-      const days = balanceCost.recent / balanceCost.recentDays
-      if (!(days > 0) || !(balanceMoney > 0)) return '—'
-      const left = balanceMoney / days
-      if (!Number.isFinite(left)) return '—'
-      return (left >= 10 ? String(Math.floor(left)) : left.toFixed(1)) + '天'
-    }
-    const balancePaintMoneyDerived = () => {
-      balanceSetText('data-endfield-balance-month-value',
-        balanceCost === null || balanceCost.month === null ? '—' : balanceCny(balanceCost.month))
-      balanceSetText('data-endfield-balance-days-value', balanceDaysText())
+    const balancePaintCost = () => {
+      const today = balanceCost === null ? null : balanceCost.today
+      const month = balanceCost === null ? null : balanceCost.month
+      const sign = balanceCost === null ? '' : balanceCost.sign
+      balanceSetText('data-endfield-balance-cost-sign', today === null ? '' : sign)
+      balanceSetText('data-endfield-balance-cost-today', today === null ? '—' : balanceAmount(today))
+      balanceSetText('data-endfield-balance-month-sign', month === null ? '' : sign)
+      balanceSetText('data-endfield-balance-month-value', month === null ? '—' : balanceAmount(month))
     }
 
     const balancePaint = (data) => {
@@ -315,32 +306,19 @@
       balanceSetText('data-endfield-balance-int', data.int)
       balanceSetText('data-endfield-balance-frac', data.frac === '' ? '' : '.' + data.frac)
       balanceSetText('data-endfield-balance-currency', data.currency === 'USD' ? '$' : '¥')
-      const money = Number.parseFloat(String(data.int) + (data.frac === '' ? '' : '.' + data.frac))
-      balanceMoney = Number.isFinite(money) ? money : null
-      balancePaintMoneyDerived()
     }
 
-    /* Today's usage read: one compact token count plus the money that count
-       actually cost. The cost block is absent when dsh-cost-meter is not
-       installed — the money cells then read `—` instead of inventing a number. */
-    const balancePaintUsage = (payload) => {
+    /* 费用读回：只认两个数字和币种，其余字段一概不看。 */
+    const balancePaintCostPayload = (payload) => {
       if (balanceEl === null) return
-      const total = payload && Number(payload.total)
-      balanceSetText('data-endfield-balance-usage-value', balanceCompactTokens(total))
       const cost = payload && payload.cost
-      /* `null` inside the payload means "the meter recorded no billable call",
-         which is not the same as ¥0.00: keep it as null and let the cell read a
-         dash, so a token count never sits beside an invented zero cost. */
       const numberOrNull = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null)
-      balanceCost = cost && numberOrNull(cost.today) !== null ? {
-        today: numberOrNull(cost.today),
-        month: numberOrNull(cost.month),
-        recent: numberOrNull(cost.recent),
-        recentDays: Number(cost.recentDays) || 0,
-      } : null
-      balanceSetText('data-endfield-balance-cost-today',
-        balanceCost === null ? '' : balanceCny(balanceCost.today))
-      balancePaintMoneyDerived()
+      const today = cost ? numberOrNull(cost.today) : null
+      const month = cost ? numberOrNull(cost.month) : null
+      balanceCost = today === null && month === null
+        ? null
+        : { today, month, sign: balanceCostSign(cost) }
+      balancePaintCost()
     }
 
     /* 峰/谷一格同时写三样：当前状态（峰时/谷时）、切换后的状态（转谷/转峰）、
@@ -361,7 +339,7 @@
       const peak = state === null ? balanceIsPeak(now) : state.peak
       balanceSetText('data-endfield-balance-phase-tag', peak ? '峰时' : '谷时')
       balanceSetText('data-endfield-balance-phase-next', peak ? '转谷' : '转峰')
-      balanceSetText('data-endfield-balance-phase', state === null ? '--:--' : balanceCountdownText(state.at - now))
+      balanceSetText('data-endfield-balance-phase', state === null ? '—' : balanceCountdownText(state.at - now))
       balanceEl.setAttribute('data-endfield-balance-phase-kind', peak ? 'peak' : 'off')
     }
 
@@ -369,17 +347,17 @@
       if (balanceBusy || typeof fetch !== 'function') return
       balanceBusy = true
       try {
-        const [balanceRes, usageRes] = await Promise.all([
+        const [balanceRes, costRes] = await Promise.all([
           fetch(BALANCE_URL, { method: 'GET' }).catch(() => null),
-          fetch(BALANCE_USAGE_URL, { method: 'GET' }).catch(() => null),
+          fetch(BALANCE_COST_URL, { method: 'GET' }).catch(() => null),
         ])
         const balancePayload = balanceRes ? await balanceRes.json().catch(() => null) : null
         if (balancePayload && balancePayload.ok) {
           const wallet = balancePickWallet(balancePayload.wallets)
           if (wallet) balancePaint(wallet)
         }
-        const usagePayload = usageRes ? await usageRes.json().catch(() => null) : null
-        if (usagePayload && usagePayload.ok) balancePaintUsage(usagePayload)
+        const costPayload = costRes ? await costRes.json().catch(() => null) : null
+        if (costPayload && costPayload.ok) balancePaintCostPayload(costPayload)
         balancePaintPhase()
       } catch (e) { /* keep last known values; the next poll retries */ } finally {
         balanceBusy = false
@@ -452,25 +430,20 @@
         '</span>' +
         '</span>' +
         '<span data-endfield-balance-rule></span>' +
-        '<span data-endfield-balance-cell data-endfield-balance-usage>' +
+        '<span data-endfield-balance-cell data-endfield-balance-cost>' +
+        '<span data-endfield-balance-pair>' +
         '<span data-endfield-balance-tag>今日</span>' +
         '<span data-endfield-balance-value>' +
-        '<span data-endfield-balance-usage-value>--</span>' +
-        '<span data-endfield-balance-cost-today></span>' +
+        '<span data-endfield-balance-cost-sign>¥</span>' +
+        '<span data-endfield-balance-cost-today>—</span>' +
         '</span>' +
         '</span>' +
-        '<span data-endfield-balance-rule></span>' +
-        '<span data-endfield-balance-cell data-endfield-balance-month>' +
+        '<span data-endfield-balance-pair>' +
         '<span data-endfield-balance-tag>本月</span>' +
         '<span data-endfield-balance-value>' +
+        '<span data-endfield-balance-month-sign>¥</span>' +
         '<span data-endfield-balance-month-value>—</span>' +
         '</span>' +
-        '</span>' +
-        '<span data-endfield-balance-rule></span>' +
-        '<span data-endfield-balance-cell data-endfield-balance-days>' +
-        '<span data-endfield-balance-tag>可撑</span>' +
-        '<span data-endfield-balance-value>' +
-        '<span data-endfield-balance-days-value>—</span>' +
         '</span>' +
         '</span>' +
         '<span data-endfield-balance-rule></span>' +

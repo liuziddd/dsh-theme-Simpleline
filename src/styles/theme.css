@@ -2041,6 +2041,17 @@
         gap: 5px;
         flex: none;
       }
+      /* 中间一格装两个读数（今日 / 本月）：它们之间只留 16px 空位，不画竖线——
+         一根线会把「同一个量的两种时间尺度」读成两件事。 */
+      [data-endfield-balance] [data-endfield-balance-cell][data-endfield-balance-cost] {
+        gap: 16px;
+      }
+      [data-endfield-balance] [data-endfield-balance-pair] {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 5px;
+        flex: none;
+      }
       [data-endfield-balance] [data-endfield-balance-tag],
       [data-endfield-balance] [data-endfield-balance-phase-tag] {
         flex: none;
@@ -2068,7 +2079,9 @@
       }
       /* ¥ 是记号不是读数：比整数位小一号、灰一档；整数位承载金额本身，小数位再压
          小两档，小数点因此不会和整数抢视线。 */
-      [data-endfield-balance] [data-endfield-balance-currency] {
+      [data-endfield-balance] [data-endfield-balance-currency],
+      [data-endfield-balance] [data-endfield-balance-cost-sign],
+      [data-endfield-balance] [data-endfield-balance-month-sign] {
         font-size: 10px;
         font-weight: 600;
         color: #a2a1a2;
@@ -2076,9 +2089,8 @@
       }
       /* Tabular figures on the element itself — never a global font/font-family
          declaration (see docs/engineering-notes.md: the :root font incident). */
-      [data-endfield-balance] [data-endfield-balance-usage-value],
+      [data-endfield-balance] [data-endfield-balance-cost-today],
       [data-endfield-balance] [data-endfield-balance-month-value],
-      [data-endfield-balance] [data-endfield-balance-days-value],
       [data-endfield-balance] [data-endfield-balance-int] {
         font-size: 14px;
         font-weight: 700;
@@ -2086,24 +2098,16 @@
         font-variant-numeric: tabular-nums;
         font-feature-settings: 'tnum' 1, 'ss01' 1;
       }
-      /* 今日用量后面跟的钱：同一格里的小字副读数，和 ¥ 记号同档灰，不跟 14px 抢。 */
-      [data-endfield-balance] [data-endfield-balance-cost-today] {
-        margin-left: 7px;
-        font-size: 10px;
-        font-weight: 600;
-        color: #a2a1a2;
-        font-variant-numeric: tabular-nums;
-      }
       [data-endfield-balance] [data-endfield-balance-frac] {
         font-size: 10px;
         font-weight: 600;
         color: #a2a1a2;
         font-variant-numeric: tabular-nums;
       }
-      /* 倒计时读数：最小 4.2ch 宽，「7:40」「12:07」都放得下，每秒刷新只动数字；
-         去向（转谷 / 转峰）紧贴读数，不留悬空空隙。 */
+      /* 倒计时读数：带单位的三档（「1天15时」「15时48分」「48分30秒」）最宽 8ch，
+         按 8ch 定宽，每秒刷新只动数字；去向（转谷 / 转峰）紧贴读数，不留悬空空隙。 */
       [data-endfield-balance] [data-endfield-balance-phase] {
-        min-width: 4.2ch;
+        min-width: 8ch;
         font-size: 14px;
         font-weight: 700;
         color: #f1f1ec;
@@ -2116,7 +2120,7 @@
         letter-spacing: 0.06em;
         color: #7b797a;
       }
-      /* 高峰时段只点亮峰谷那一格（标签 + 读数 + 去向）；余额与用量保持中性白——
+      /* 高峰时段只点亮峰谷那一格（标签 + 读数 + 去向）；余额与费用保持中性白——
          强调色是状态标，不是整条胶囊的第二主色。 */
       [data-endfield-balance][data-endfield-balance-phase-kind='peak'] [data-endfield-balance-phase-tag],
       [data-endfield-balance][data-endfield-balance-phase-kind='peak'] [data-endfield-balance-phase],

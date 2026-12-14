@@ -196,7 +196,7 @@ node test/menu-surface.test.js   # 真实 MenuSurface 标记 + 两种配色 + �
 
 ## 顶部余额胶囊
 
-`client.js` 里的胶囊是一行常显的余额显示（药丸形，位置与防遮挡逻辑沿用原实现），内容三项：**DeepSeek 钱包余额**、**今日用量**、**峰谷状态**。
+`client.js` 里的胶囊是一行常显的余额显示（药丸形，位置与防遮挡逻辑沿用原实现），内容三格：**DeepSeek 钱包余额**、**今日与本月费用**（同处中间一格）、**峰谷状态**。
 
 ```bash
 node test/settings-rows.test.js     # 03 信息显示 分组的 balanceCapsule 开关 + 渲染
@@ -208,7 +208,7 @@ node test/settings-rows.test.js     # 03 信息显示 分组的 balanceCapsule �
 - **字段契约**：`settings-namespace.test.js` 交叉验证 client 的 `PREFS_KEY_TO_FIELD` 与 host 的 `FIELD_DEFAULTS` 都含该字段，点击后出线的字段名与声明一致；
 - **样式表**：`check.js` 保证整个样式表模板字符串仍可编译、选择器与标记属性对得上（孤儿选择器在 `selftest.js` 的注入用例里会被抓）。
 
-数据来源与刷新节奏见 [features.md § 03 信息显示](features.md#03-信息显示) 与 [engineering-notes.md § 余额桥](engineering-notes.md)：余额经宿主侧 `/theme-endfield/balance`、今日用量经 `/theme-endfield/usage` 取回（**峰谷时段表不再随余额一起下发**，时段判定由 client 本地计算），胶囊在挂载时取一次、之后按固定间隔刷新，并在设置关掉该行时销毁。
+数据来源与刷新节奏见 [features.md § 03 信息显示](features.md#03-信息显示) 与 [engineering-notes.md § 余额桥](engineering-notes.md)：余额经宿主侧 `/theme-endfield/balance`、费用经 `/theme-endfield/cost` 取回（**峰谷时段表不再随余额一起下发**，时段判定由 client 本地计算），胶囊在挂载时取一次、之后按固定间隔刷新，并在设置关掉该行时销毁。
 
 > 定位与防遮挡（`balancePositionChanged` / 与侧栏项目的避让）是原实现原样保留的部分，没有测试覆盖——改动那段定位代码时要手工在窄窗与侧栏展开两种形态下各看一眼。
 

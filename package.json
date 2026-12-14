@@ -1,6 +1,6 @@
 {
   "name": "dsh-theme-endfield",
-  "version": "2.0.2",
+  "version": "2.1.1",
   "description": "DeepSeek Harness web theme, trimmed fork: the industrial editorial look of the Arknights: Endfield official site — cream paper, ink text, signal-yellow accents, zero radius. Keeps the paper background and the watermark, drops the animation, attention-audio and credit modules, and shows account balance, today's usage and the live peak/off-peak window in a compact capsule.",
   "keywords": [
     "deepseek-harness",
