@@ -89,38 +89,6 @@ _centerCol > _header > _titleRow > _titleCluster > _headerActions
 
 ---
 
-## 审批白条与祖先的 containing block（issue #41）
-
-```bash
-node test/approval-band-transform.test.js   # 真实浏览器：三个座位，同一份白条
-```
-
-**`approval-band-transform.test.js`** 守的是「CSS 写对了、位置却归浏览器管」这一类失效。审批白条的设计是 `position: fixed; inset: 0` 铺满视口、卡片被压成通栏纸带，两者之差就是「上下有遮罩」；但 fixed 只在**祖先不构成 containing block** 时才落到视口。DSH 0.2.2-rc.1 给 composer seat 加了 `will-change: transform`——按 CSS Will Change 的规定，会让元素生成 containing block 的属性写进 `will-change` 就必须真的生成——而审批面板正好替换输入框、住在这个 seat 里。
-
-失效的样子非常安静：fixed 让面板脱离文档流 → seat 的**唯一**在流内子元素消失 → seat 高度塌成 0 → 白条解析成「列宽 × 0 高」的一条线，卡片以这条零高线居中，下半截被视口裁掉，只剩顶部「● 等待审批」。现场反馈是同一台机器上审批从 1–2 秒变成 152 秒。
-
-修法只能打在祖先上（CSS 无法从 fixed 后代内部逃出 containing block），且限定在面板存在时生效：
-
-```css
-body:has([data-approval-key]) :is([data-composer-seat], [class$='_composerSeat']) {
-  will-change: auto !important;
-}
-```
-
-夹具同时挂三个座位，**除座位外完全一样**——少一个，断言就会为错误的理由通过：
-
-| 座位 | 钩子 | 用途 | 实测 |
-| --- | --- | --- | --- |
-| `#seatRaw` | 带 `will-change`，两个钩子都不匹配 | 反向对照：修复前的形状 | 白条 `720×0`，卡片下沿越界被裁 |
-| `#seat` | `[class$='_composerSeat']` | 类名后缀钩子 | 白条 `1200×800`，胶囊 `190×41` 在视口内 |
-| `#seatAttr` | `[data-composer-seat]` | 上游自己声明的 e2e 锚点 | 同上 |
-
-四条断言缺一不可：反向对照必须**仍然塌成一条线**（否则夹具不再复现 #41，其余断言就是空过）；两个钩子都要把 `will-change` 降成 `auto` 并让白条回到视口大小；两颗胶囊必须落在视口内且可命中（`≥150×24`）；遮罩层必须仍高于纸带（否则「上下有遮罩」这个形状本身没了）。
-
-> 变异验证：把规则里的 `will-change: auto` 换成 `transform` → 第 2 段断言红（`got transform`），证明这条测试量的确实是那一条声明，不是纸张颜色或别的巧合。
-
----
-
 ## 样式表投递与幂等
 
 ```bash
@@ -162,7 +130,7 @@ node test/tools/verify-shots.js      # 解码四张截图统计强调色像素
 
 **`palette-contrast.test.js`** 从 `client.js` 的实际样式表里把变量读出来再验算。覆盖 85 项：实心底 + 墨色字达 AA、悬停档同样达标、回合状态四个色标对**两种**可能底色都达 AA、暗色强调色作图标墨色 ≥3、五套配色的等高线合成对比度都以谷地黄为基准相差 ≤20% 且高于 1.06 感知下限、hero 光晕不比原品牌蓝更响（该 `*_heroGlow` 模块在 0.2 已不存在，规则保留为自愈钩子）、五套配色两两不同、强调色写成 6 位十六进制、**武陵青的亮度必须落在 45%–56% 区间且留在青碧色轴上**、**重燃赤的悬停档必须是提亮方向、强调色必须留在红轴上**（`#e02317` 那种加深只有 3.99:1，被钉成方向断言），**浸蓝同样必须提亮、必须留在靛蓝色轴上（B 主导且 R > G，否则会退化成应用自己的皇家蓝）、纸面档必须比强调色更深**，以及**基石蓝也要提亮、必须留在电光蓝轴上（B 主导且 G 明显高于 R，否则会漂到应用皇家蓝那一带）**。
 
-**`palette-switch.test.js`** 在真实浏览器里跑真实 `client.js`，并**按应用的真实方式把令牌写成 `<body>` 行内样式**——用样式表 `:root` 假装会让测试通过而线上坏掉，这种不对称正是它存在的理由。断言：默认是谷地黄且不带 class；11 个变量全部**非空**；`--dsw-alias-brand-primary` 在切换后**自动**变成青色（令牌层没有重新注册）；`rgba(var(--rgb), α)` 型半透明色块随之切换；**回合状态文字换色**（0.2 的 `<hash>_running` 读 `--dsw-alias-label-deep-diving`，页面按 0.2 的真实 CSS 造形，量的是真实机制而不是 0.1.x 的渐变文本）；**画布被重绘且新描边偏青**（B 通道高于 R）；再切到重燃赤时强调色变成 `#ff3b2e`、回合状态换成 `#b01f14`、画布重绘为红色（R 主导，证明 canvas 没有掉回黄色默认分支）；再切到浸蓝时强调色变成 `#7d6fff`、回合状态换成 `#2831cc`、画布重绘为靛蓝（B 通道同时高于 R 和 G），并且**审批白条上「确认」落靛蓝、「拒绝」回到应用错误红**——重燃赤那条限定了 class 的沉血规则不许外溢；再切到基石蓝时强调色变成 `#4b93ff`、回合状态换成 `#1b3fb0`、画布重绘为电光蓝（B 主导且 G 高于 R）；同一段里还量**背景大字的级联**——往页面里插一个带 `data-endfield-watermark` 的节点，`::before` 的 `content` 必须是 `"THE FOUNDATION"`、`--edge-wordmark-size` 必须是 `5.3vw`，退回默认配色后两者都要变回 `ENDFIELD` / `9.5vw`；关闭主题后四套 class 都不残留。
+**`palette-switch.test.js`** 在真实浏览器里跑真实 `client.js`，并**按应用的真实方式把令牌写成 `<body>` 行内样式**——用样式表 `:root` 假装会让测试通过而线上坏掉，这种不对称正是它存在的理由。断言：默认是谷地黄且不带 class；11 个变量全部**非空**；`--dsw-alias-brand-primary` 在切换后**自动**变成青色（令牌层没有重新注册）；`rgba(var(--rgb), α)` 型半透明色块随之切换；**回合状态文字换色**（0.2 的 `<hash>_running` 读 `--dsw-alias-label-deep-diving`，页面按 0.2 的真实 CSS 造形，量的是真实机制而不是 0.1.x 的渐变文本）；**画布被重绘且新描边偏青**（B 通道高于 R）；再切到重燃赤时强调色变成 `#ff3b2e`、回合状态换成 `#b01f14`、画布重绘为红色（R 主导，证明 canvas 没有掉回黄色默认分支）；再切到浸蓝时强调色变成 `#7d6fff`、回合状态换成 `#2831cc`、画布重绘为靛蓝（B 通道同时高于 R 和 G），再切到基石蓝时强调色变成 `#4b93ff`、回合状态换成 `#1b3fb0`、画布重绘为电光蓝（B 主导且 G 高于 R）；同一段里还量**背景大字的级联**——往页面里插一个带 `data-endfield-watermark` 的节点，`::before` 的 `content` 必须是 `"THE FOUNDATION"`、`--edge-wordmark-size` 必须是 `5.3vw`，退回默认配色后两者都要变回 `ENDFIELD` / `9.5vw`；关闭主题后四套 class 都不残留。
 
 **`settings-buttons.test.js`** 读计算样式，用同特异度的 `.HOVERPROBE` 类替代 `:hover`。这是合理的层叠等价，但反向对照暴露了它的边界（见[验证方法论](engineering-notes.md#计算样式触发不了-hover)），因此有了下一个脚本。
 

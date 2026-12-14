@@ -39,7 +39,7 @@ dsh plugin --profile web rm dsh-theme-endfield
 - **背景**：等高线背景（默认关闭）及动态开关、`24 / 60 / 120 FPS`、速度 `1x / 2x / 4x`；可选鼠标轨迹（鼠标附近的等高线局部变形并逐渐恢复，默认关闭）；背景水印及持续显示。
 - **信息显示**：余额胶囊（默认关闭），一行三项读数——钱包余额、今日用量、当前峰 / 谷状态；位置与防遮挡规则沿用原实现。
 
-工作区分组与会话行、审批白条都走应用原生结构，主题只染色不改几何；「完全权限确认框」保持应用自带外观。
+工作区分组与会话行、审批弹窗与确认框都走应用原生结构，主题只染色不改几何；所有弹窗保持应用自带外观。
 
 功能行为、默认值与边界情况见 [docs/features.md](docs/features.md)。
 
@@ -64,7 +64,6 @@ dsh plugin --profile web rm dsh-theme-endfield
 - **回合状态标签**（“Deep diving…”）从 `@deepseek-ai/dsh-client-ui-conversation` 的渐变文字搬到 `@deepseek-ai/dsh-client-ui-chat` 的遮罩扫光文字，不再有 `turnStatus` 类名；着色改由 `--dsw-alias-label-deep-diving` / `-shimmer` 两个令牌承担，因此旧规则已删除，改在 `theme.overrideTokens` 层换色（留着旧规则时该令牌仍是应用自带值，标签完全没有主题色）。
 - **右侧栏**列名由 `_detailsCol` 改为 `_rightbarCol`，且不透明底色移到列元素本身——等高线图层在右侧栏打开时不会再被整块盖住。
 - **插件卡片展示文案**改由 `locale/<语言>.json` 的 `meta.title` / `meta.description` 提供；`package.json` 的 `dsh.client.inject` 也不再列 0.2 已删除的 `@deepseek-ai/dsh-client-runtime` 与 `@deepseek-ai/dsh-client-ui-slots`，改为列出 0.2 真正的提供方。
-- **composer seat 的 `will-change: transform`**（0.2.2-rc.1）：它会让 seat 成为 `position: fixed` 后代的 containing block，而审批白条正是靠 fixed 铺满视口——白条因此塌成窗口底部的一条线，只剩「等待审批」可见（[#41](https://github.com/liuziddd/dsh-theme-endfield-lite/issues/41)）。主题在审批面板挂载期间把该提示降回 `auto`，不改 DOM、也不长期关掉上游的合成提示。
 
 - **工作区会话行高亮两侧留缝**：app 原生高亮是零几何结构——每行自带 3px 透明描边框，选中态只换背景色；原生淡色下内缩不明显，主题的强高亮色让未上色的描边框透出栏底。主题照原生的结构只换颜色——把描边框刷成同一个高亮色，高亮贴满行盒，文字、栏距、滚动条、圆角（圆角模式 12px）全部保持 app 原生，不再触碰滚动容器的裁剪边界。
 

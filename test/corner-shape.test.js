@@ -28,7 +28,7 @@ for (const [, selector, body] of blocks) {
   else assert.fail('a 999px rule without corner-shape: round draws as a squircle on Chrome 139+: ' +
     selector.trim().slice(0, 160))
 }
-assert.ok(stadiums >= 3, 'the approval / confirmation / cordis pill rules must carry corner-shape: round')
+assert.ok(stadiums >= 1, 'the cordis pill rule must carry corner-shape: round')
 
 /* The re-circled pass (avatars/spinners/dots) paints real circles only with the
    round shape: 50% of a square is not a circle under superellipse(1.5). */

@@ -215,19 +215,6 @@ setTimeout(()=>{
     R('等高线画布已按重燃赤重绘（R 主导）',
       !!redCanvas && redCanvas.n>0 && redCanvas.r>redCanvas.b+8, JSON.stringify(redCanvas))
 
-    /* The approval band's two chips, measured in this palette. The app paints 拒绝
-       with its error red (seeded here the way the app does: inline on body), which
-       is #ff3b30 against this palette's #ff3b2e accent — one red rendered twice.
-       The scoped rule has to win, or 确认 and 拒绝 become indistinguishable. */
-    document.body.style.setProperty('--dsw-alias-state-error-primary','#ff3b30')
-    const yes=document.createElement('button'); yes.setAttribute('data-cordis-approve','')
-    const no=document.createElement('button'); no.setAttribute('data-cordis-decline','')
-    document.body.appendChild(yes); document.body.appendChild(no)
-    const bgOf=(el)=>getComputedStyle(el).backgroundColor
-    R('重燃赤：确认与拒绝不同色', bgOf(yes)!==bgOf(no), 'yes='+bgOf(yes)+' no='+bgOf(no))
-    R('重燃赤：拒绝落在沉血档而不是信号红', /124,\\s*20,\\s*20|#7c1414/i.test(bgOf(no)), bgOf(no))
-    R('重燃赤：确认仍是主信号', /255,\\s*59,\\s*46|#ff3b2e/i.test(bgOf(yes)), bgOf(yes))
-
     /* ---- 5c. FLIP to 浸蓝: the fourth palette, and the first DARK accent ----
        Every earlier palette is lighter than the ink it carries text against, so
        the accent always reads as a fill on cream. Indigo is the first one that is
@@ -247,19 +234,6 @@ setTimeout(()=>{
       R('等高线画布已按浸蓝重绘（B 主导且明显偏靛）',
         !!indigoCanvas && indigoCanvas.n>0 && indigoCanvas.b>indigoCanvas.r+20 && indigoCanvas.b>indigoCanvas.g+20,
         JSON.stringify(indigoCanvas))
-
-      /* The ember-only danger override must NOT leak: this palette's 确认 is
-         indigo, so the app's own error red is already distinct and 拒绝 must go
-         back to it. A rule scoped to the wrong class would show up right here. */
-      const abyssYes=document.createElement('button'); abyssYes.setAttribute('data-cordis-approve','')
-      const abyssNo=document.createElement('button'); abyssNo.setAttribute('data-cordis-decline','')
-      document.body.appendChild(abyssYes); document.body.appendChild(abyssNo)
-      const bgOfAbyss=(el)=>getComputedStyle(el).backgroundColor
-      R('浸蓝：确认落到靛蓝而不是红', /125,\\s*111,\\s*255|#7d6fff/i.test(bgOfAbyss(abyssYes)), bgOfAbyss(abyssYes))
-      R('浸蓝：拒绝回到应用错误红（重燃赤的沉血规则不外溢）',
-        /255,\\s*59,\\s*48|#ff3b30/i.test(bgOfAbyss(abyssNo)), bgOfAbyss(abyssNo))
-      R('浸蓝：确认与拒绝不同色', bgOfAbyss(abyssYes)!==bgOfAbyss(abyssNo),
-        'yes='+bgOfAbyss(abyssYes)+' no='+bgOfAbyss(abyssNo))
 
       /* ---- 5d. FLIP to 基石蓝: the fifth palette, and the only one that RENAMES
          the background mark. Both halves are asserted here rather than at the

@@ -2,6 +2,12 @@
 
 本仓库自 **2.0.0** 起是 [dsh-theme-endfield](https://github.com/ymh0000123/dsh-theme-endfield) 的精简分支，基线为上游 `v1.2.10`。
 
+## 2.2.0
+
+### 变更
+
+- **所有弹窗恢复应用原生样式**：删除审批白条（`[data-approval-key]`）与 Cordis 审批按钮（`[data-cordis-approve*]` / `[data-cordis-decline*]`）的整套主题覆盖，以及配套的 `--edge-danger` 变量和 containing-block 兜底规则；审批、确认等弹窗（含电脑操作插件打开程序的审批）现在和「完全权限」提示窗一样使用应用自带外观。相应测试与文档同步清理。
+
 ## 2.1.1
 
 ### 修复

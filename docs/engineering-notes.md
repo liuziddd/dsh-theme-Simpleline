@@ -708,6 +708,8 @@ fO69Vq_addButton / _3nPmjq_addButton    （旧 `:not()` 排除的两个）
 
 ### 九类：`will-change` 也建立 containing block（审批白条塌成一条线）
 
+> **v2.2.0 已撤掉这套覆盖。** 主题里的审批白条、确认框与 Cordis 审批按钮样式全部移除，所有弹窗交还应用原生外观；下面保留为历史记录。
+
 审批白条是 `position: fixed; inset: 0` 的全屏遮罩 + 通栏纸带，靠「遮罩只在纸带上下露出」还原参考图。这条设计有一个从未写进铁律的前提：**面板到视口之间，没有祖先构成 containing block**。旧注释其实意识到了这件事，但结论写反了——它说「若将来有祖先带 transform/filter，纸带只是退回文档流，位置降级，不会坏」。
 
 DSH 0.2.2-rc.1 给 composer seat 加了 `will-change: transform`。按 CSS Will Change 的规定，**会让元素生成 containing block 的属性出现在 `will-change` 里时，元素必须真的生成 containing block**——所以它与真 transform 等价。审批面板替换输入框、正好住在这个 seat 内部，于是 fixed 的参照系从视口变成 seat 的 padding box；fixed 又让面板脱离文档流，seat 唯一在流内的子元素随之消失、高度塌成 0：
@@ -734,6 +736,8 @@ body:has([data-approval-key]) :is([data-composer-seat], [class$='_composerSeat']
 这同时解释了为什么**报告者给的补丁能修好、但会退化**：把 root 改成 `position: relative` + 透明背景，面板回到文档流，功能立刻恢复，但通栏纸带被收进聊天列宽、上下遮罩一并消失——那是「把设计也一起删了」，不是等价修复。修在祖先上，两样都留着。
 
 ### 十类：兜底按「属性清单」打，不按已知元凶打（自动授权审查的现场报告）
+
+> **v2.2.0 已撤掉这套覆盖。** 主题里的审批白条、确认框与 Cordis 审批按钮样式全部移除，所有弹窗交还应用原生外观；下面保留为历史记录。
 
 #41 落地次日，评论区来了第二份白条塌陷报告：开着「自动授权审查」实验性插件，被自动审查拒绝的工具调用要等人工审批，弹窗装上主题后无法显示、无法点击，关主题即恢复。现场截图的形态与 #41 分毫不差——底部只活着一行「● 等待审批」。
 
@@ -934,6 +938,8 @@ document.querySelector('style[data-plugin="dsh-theme-endfield"]').textContent.sl
 
 ### 确认框第二轮：白条两端全宽、上下遮罩、胶囊骑在白条下沿上（2026-10-06）
 
+> **v2.2.0 已撤掉这套覆盖。** 主题里的审批白条、确认框与 Cordis 审批按钮样式全部移除，所有弹窗交还应用原生外观；下面保留为历史记录。
+
 用户对着 Endfield 参考图复核确认框，落定三条事实：白条只横向通宽；上下是遮罩不是全屏；**胶囊对骑在白条的下沿上——上半在白条里、下半落在遮罩上**；且**深色模式下白条也得是白的**。
 
 实现上的三个关键点，都来自对真实 DOM/CSS 的核对：
@@ -945,6 +951,8 @@ document.querySelector('style[data-plugin="dsh-theme-endfield"]').textContent.sl
 上一轮的灰白格纹角标（`--endfield-check` + 对话框 `::before/::after`）按用户要求整体移除，对话框的伪元素随之空闲。
 
 ### 确认框第三轮：深色遮罩压到黑、禁用胶囊按部件减淡（2026-10-06）
+
+> **v2.2.0 已撤掉这套覆盖。** 主题里的审批白条、确认框与 Cordis 审批按钮样式全部移除，所有弹窗交还应用原生外观；下面保留为历史记录。
 
 用户复核深色模式，报了两条：遮罩发灰；未勾选时确认胶囊「变灰而不是半透明」。两条的根都在**半透明叠了两种底**上：
 
@@ -969,4 +977,4 @@ document.querySelector('style[data-plugin="dsh-theme-endfield"]').textContent.sl
 
 配套两件事：`dropOwnSheets()` 同时清理两个通道（构造表用 `__dshThemeEndfield` 标记识别），HMR 换构建时是「替换」而不是「叠一张」；构造表在 `cssRules` 里不留注释，因此 build marker 另外挂在 `sheet.__dshThemeEndfieldBuildMarker` 上（样式表内那条注释照旧保留，供 devtools 与 `check.js` 使用）。
 
-回归判据：冷启动后 `getComputedStyle(document.body)` 的 `--edge-paper` 非空、`[role='dialog']` 圆角为 0、`adoptedStyleSheets` 里有一张带标记的表；再热重载一次，逐元素计算值必须与冷启动一致。`test/theme-sheet-refresh.test.js` 与 `test/approval-band-transform.test.js` 已改为从 adopted 通道取表。
+回归判据：冷启动后 `getComputedStyle(document.body)` 的 `--edge-paper` 非空、`[role='dialog']` 圆角为 0、`adoptedStyleSheets` 里有一张带标记的表；再热重载一次，逐元素计算值必须与冷启动一致。`test/theme-sheet-refresh.test.js` 已改为从 adopted 通道取表。
