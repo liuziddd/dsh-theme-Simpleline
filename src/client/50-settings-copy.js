@@ -18,7 +18,7 @@
        copy stays discoverable next to its switch. */
     const ENDFIELD_NS = 'settings.theme-endfield'
     const LOCALE_ZH = {
-      nav: '终末地主题设置',
+      nav: 'Simpleline 主题设置',
       /* The separator between a row label and its value. It is a DICTIONARY KEY, not
          a literal: Chinese uses the full-width '：' with no trailing space, English
          the ASCII ': '. Hardcoding the full-width form (as the first version did) put
@@ -34,7 +34,7 @@
          与中文名重复时省略。状态摘要复用各行已有的 on/off 文案，不新增词汇。 */
       subContour: '等高线',
       subWatermark: '水印',
-      themeRow: '终末地主题',
+      themeRow: 'Simpleline 主题',
       themeOn: '开启主题',
       themeOff: '关闭主题',
       paletteRow: '主题配色',
@@ -104,7 +104,7 @@
     balanceHintOff: '默认关闭；开启后只向本机宿主读取余额与本地账本，不发起外部请求',
     }
     const LOCALE_EN = {
-      nav: 'Endfield Theme',
+      nav: 'Simpleline Theme',
       sep: ': ',
       /* Capitalised: these are VALUES in a "Label: Value" readout, not sentence
          fragments, and the screenshot showed lowercase reading like a typo there. */
@@ -114,7 +114,7 @@
       groupBg: 'BACKGROUND',
       subContour: 'CONTOUR',
       subWatermark: 'WORDMARK',
-      themeRow: 'Endfield theme',
+      themeRow: 'Simpleline theme',
       themeOn: 'Turn on',
       themeOff: 'Turn off',
       paletteRow: 'Accent palette',

@@ -1,9 +1,9 @@
-# dsh-theme-endfield-lite
+# dsh-theme-Simpleline
 
 参考《明日方舟：终末地》官网风格的 DSH Web 主题插件：奶油纸底、墨黑文字、信号黄／武陵青／重燃赤／浸蓝／基石蓝五套强调色、全直角工业编辑风。
 
-本仓库是 [ymh0000123/dsh-theme-endfield](https://github.com/ymh0000123/dsh-theme-endfield) 的精简分支：保留主题配色、等高线背景与水印，去掉动画色彩蛋、滚动动效、启动动画、雷电、署名与提示音模块，另加一个「余额 / 今日用量 / 峰谷」信息胶囊。设置项只剩 `01 主题`、`02 背景`、`03 信息显示` 三组，详见 [docs/features.md](docs/features.md)。
-<img src="docs/preview.gif" alt="dsh-theme-endfield" width="720">
+独立主题插件：保留主题配色、等高线背景与水印，另加一个「余额 / 今日费用 / 峰谷」信息胶囊。设置项分为 `01 主题`、`02 背景`、`03 信息显示` 三组，详见 [docs/features.md](docs/features.md)。
+<img src="docs/preview.gif" alt="dsh-theme-Simpleline" width="720">
 
 - **Client 侧**（`client.js`）：通过主题令牌与样式覆盖界面。
 - **Host 侧**（`index.js`）：设置的 schema 声明与持久化。
@@ -13,13 +13,13 @@
 ## 安装
 
 ```bash
-dsh plugin --profile web add github:liuziddd/dsh-theme-endfield-lite
+dsh plugin --profile web add github:liuziddd/dsh-theme-Simpleline
 ```
 
 重启或重新加载 `web` profile 后生效。卸载：
 
 ```bash
-dsh plugin --profile web rm dsh-theme-endfield
+dsh plugin --profile web rm dsh-theme-Simpleline
 ```
 
 ### 更新插件文件时的加载时机
@@ -33,7 +33,7 @@ dsh plugin --profile web rm dsh-theme-endfield
 
 ## 功能
 
-开关集中在 **设置 › 终末地主题设置**：
+开关集中在 **设置 › Simpleline 主题设置**：
 
 - **主题**：总开关、谷地黄／武陵青／重燃赤／浸蓝／基石蓝配色（下拉选择）、直角／圆角模式。
 - **背景**：等高线背景（默认关闭）及动态开关、`24 / 60 / 120 FPS`、速度 `1x / 2x / 4x`；可选鼠标轨迹（鼠标附近的等高线局部变形并逐渐恢复，默认关闭）；背景水印及持续显示。
@@ -150,10 +150,10 @@ MIT，仅覆盖本项目的原创代码；第三方素材的归属见[素材归�
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=liuziddd%2Fdsh-theme-endfield-lite&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=liuziddd%2Fdsh-theme-Simpleline&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=liuziddd/dsh-theme-endfield-lite&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=liuziddd/dsh-theme-endfield-lite&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=liuziddd/dsh-theme-endfield-lite&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=liuziddd/dsh-theme-Simpleline&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=liuziddd/dsh-theme-Simpleline&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=liuziddd/dsh-theme-Simpleline&type=date&legend=top-left" />
  </picture>
 </a>

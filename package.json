@@ -1,13 +1,14 @@
 {
-  "name": "dsh-theme-endfield",
-  "version": "2.2.0",
-  "description": "DeepSeek Harness web theme, trimmed fork: the industrial editorial look of the Arknights: Endfield official site — cream paper, ink text, signal-yellow accents, zero radius. Keeps the paper background and the watermark, drops the animation, attention-audio and credit modules, and shows account balance, today's usage and the live peak/off-peak window in a compact capsule.",
+  "name": "dsh-theme-Simpleline",
+  "version": "2.3.0",
+  "description": "DeepSeek Harness web theme: an industrial editorial look — cream paper, ink text, signal-yellow accents, zero radius, contour background and watermark, plus a compact account balance, today's usage and peak/off-peak capsule.",
   "keywords": [
     "deepseek-harness",
     "dsh",
     "dsh-plugin",
     "plugin",
     "theme",
+    "simpleline",
     "endfield",
     "arknights",
     "client"
@@ -15,11 +16,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/liuziddd/dsh-theme-endfield-lite.git"
+    "url": "git+https://github.com/liuziddd/dsh-theme-Simpleline.git"
   },
-  "homepage": "https://github.com/liuziddd/dsh-theme-endfield-lite#readme",
+  "homepage": "https://github.com/liuziddd/dsh-theme-Simpleline#readme",
   "bugs": {
-    "url": "https://github.com/liuziddd/dsh-theme-endfield-lite/issues"
+    "url": "https://github.com/liuziddd/dsh-theme-Simpleline/issues"
   },
   "main": "index.js",
   "scripts": {

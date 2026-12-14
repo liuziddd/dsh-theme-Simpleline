@@ -257,7 +257,7 @@ else fail('the page rendered identically in both languages')
 
 /* Spot-check that real row copy switched, not just the group headers. */
 const CHECKS = [
-  ['themeRow', 'Endfield theme'],
+  ['themeRow', 'Simpleline theme'],
   ['paletteRow', 'Accent palette'],
   ['watermarkRow', 'Background wordmark'],
   ['wmPersistRow', 'Keep wordmark visible'],

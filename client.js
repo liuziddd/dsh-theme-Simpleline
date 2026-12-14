@@ -1,5 +1,5 @@
 /**
- * dsh-theme-endfield — Edge Intelligence Theme (browser client bundle)
+ * dsh-theme-Simpleline — Edge Intelligence Theme (browser client bundle)
  * 还原自《明日方舟：终末地》（Arknights: Endfield）官网的「工业编辑风」。
  * 参考：https://endfield.hypergryph.com
  *
@@ -19,11 +19,11 @@
  * 文档：README.md 为索引；设计语言见 docs/design-language.md，
  * 各开关行为见 docs/features.md，实现决策与实测数据见 docs/engineering-notes.md。
  *
- * 由 dsh-client-modules 以 /plugins/theme-endfield/client.js 形式加载；
- * 通过 `dsh plugin --profile web add github:liuziddd/dsh-theme-endfield-lite` 安装挂载。
+ * 由 dsh-client-modules 以 /plugins/dsh-theme-Simpleline/client.js 形式加载；
+ * 通过 `dsh plugin --profile web add github:liuziddd/dsh-theme-Simpleline` 安装挂载。
  */
 window.__ModuleLoader__.load({
-	id: "dsh-theme-endfield",
+	id: "dsh-theme-Simpleline",
 	factory: (require) => {
 		var module = { exports: {} };
 		var exports = module.exports;
@@ -5908,7 +5908,7 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
        copy stays discoverable next to its switch. */
     const ENDFIELD_NS = 'settings.theme-endfield'
     const LOCALE_ZH = {
-      nav: '终末地主题设置',
+      nav: 'Simpleline 主题设置',
       /* The separator between a row label and its value. It is a DICTIONARY KEY, not
          a literal: Chinese uses the full-width '：' with no trailing space, English
          the ASCII ': '. Hardcoding the full-width form (as the first version did) put
@@ -5924,7 +5924,7 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
          与中文名重复时省略。状态摘要复用各行已有的 on/off 文案，不新增词汇。 */
       subContour: '等高线',
       subWatermark: '水印',
-      themeRow: '终末地主题',
+      themeRow: 'Simpleline 主题',
       themeOn: '开启主题',
       themeOff: '关闭主题',
       paletteRow: '主题配色',
@@ -5994,7 +5994,7 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
     balanceHintOff: '默认关闭；开启后只向本机宿主读取余额与本地账本，不发起外部请求',
     }
     const LOCALE_EN = {
-      nav: 'Endfield Theme',
+      nav: 'Simpleline Theme',
       sep: ': ',
       /* Capitalised: these are VALUES in a "Label: Value" readout, not sentence
          fragments, and the screenshot showed lowercase reading like a typo there. */
@@ -6004,7 +6004,7 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
       groupBg: 'BACKGROUND',
       subContour: 'CONTOUR',
       subWatermark: 'WORDMARK',
-      themeRow: 'Endfield theme',
+      themeRow: 'Simpleline theme',
       themeOn: 'Turn on',
       themeOff: 'Turn off',
       paletteRow: 'Accent palette',
@@ -6713,7 +6713,7 @@ function apply(ctx) {    // Idempotency: the installed bundle can be applied mor
     })
   }
 
-		exports.name = "dsh-theme-endfield";
+		exports.name = "dsh-theme-Simpleline";
 		exports.inject = ["theme"];
 		exports.apply = apply;
 		return module.exports;

@@ -1,5 +1,5 @@
 
-const NAME = 'dsh-theme-endfield';
+const NAME = 'dsh-theme-Simpleline';
 
 /**
  * DSH 0.1.7-rc.1 settings namespace: the profile entry id of this plugin's row

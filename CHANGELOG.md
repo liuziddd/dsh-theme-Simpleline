@@ -1,6 +1,10 @@
 # 更新日志
 
-本仓库自 **2.0.0** 起是 [dsh-theme-endfield](https://github.com/ymh0000123/dsh-theme-endfield) 的精简分支，基线为上游 `v1.2.10`。
+## 2.3.0
+
+### 变更
+
+- 插件更名为 `dsh-theme-Simpleline`：包名、插件 ID、仓库地址与设置页标题同步更新。
 
 ## 2.2.0
 

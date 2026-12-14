@@ -1,11 +1,11 @@
 'use strict';
 /**
- * dsh-theme-endfield — installed (bundle) HOST half.
+ * dsh-theme-Simpleline — installed (bundle) HOST half.
  *
  * This module is the cordis plugin the loader mounts when the package is
  * installed through the official CLI:
  *
- *   dsh plugin --profile web add github:liuziddd/dsh-theme-endfield-lite
+ *   dsh plugin --profile web add github:liuziddd/dsh-theme-Simpleline
  *
  * The `dsh.bundle.patch` layer (cordis.patch.yml) inserts this package's row;
  * the loader requires this main entry and uses its `name` + `apply` exports.
